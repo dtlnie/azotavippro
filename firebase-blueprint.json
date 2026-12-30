@@ -1,0 +1,294 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator account mapped by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "note", "createdBy", "createdAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Shared exam created and managed exclusively by administrators; published exams are readable by students.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "sourceName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["docx", "text", "sample"]
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "questionCount": {
+          "type": "integer"
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "shuffleQuestions": {
+          "type": "boolean"
+        },
+        "shuffleOptions": {
+          "type": "boolean"
+        },
+        "allowInstantCheck": {
+          "type": "boolean"
+        },
+        "totalPoints": {
+          "type": "number"
+        },
+        "questions": {
+          "type": "array",
+          "description": "Ordered list of parsed exam questions (1 to 300 items)."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "sourceName",
+        "sourceType",
+        "isPublished",
+        "questionCount",
+        "durationMinutes",
+        "shuffleQuestions",
+        "shuffleOptions",
+        "allowInstantCheck",
+        "totalPoints",
+        "questions",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Attempt": {
+      "title": "Attempt",
+      "description": "Immutable exam submission created by a student after finishing an exam; readable and manageable only by admins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "studentClass": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["exam", "practice"]
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "partialCount": {
+          "type": "integer"
+        },
+        "wrongCount": {
+          "type": "integer"
+        },
+        "unansweredCount": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "examId",
+        "examTitle",
+        "studentName",
+        "studentClass",
+        "mode",
+        "score",
+        "maxScore",
+        "correctCount",
+        "partialCount",
+        "wrongCount",
+        "unansweredCount",
+        "totalQuestions",
+        "durationSeconds",
+        "createdAt"
+      ]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Feedback letter submitted by a student to the administrator after completing an exam.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "studentClass": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "examId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "examTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "attemptScore": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["suggestion", "wrong_answer", "typo", "other"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["unread", "read", "resolved"]
+        },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentName",
+        "studentClass",
+        "examId",
+        "examTitle",
+        "attemptScore",
+        "category",
+        "message",
+        "status",
+        "adminReply",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Whitelist of additional administrator UIDs managed solely by existing admins."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Exam library managed exclusively by admins. Published exams can be read by students."
+    },
+    "/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/Attempt" },
+      "description": "Student exam submission records. Students may create once; only admins may read, update, or delete."
+    },
+    "/feedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "Post-exam feedback letters from students to admins. Students may create unread letters; only admins may read, reply, or delete."
+    }
+  }
+}

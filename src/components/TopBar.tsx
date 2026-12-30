@@ -1,0 +1,137 @@
+import type { AppView } from '../types/exam';
+import { ThemeToggle } from './ThemeToggle';
+
+interface TopBarProps {
+  currentView: AppView;
+  isAdmin: boolean;
+  unreadFeedbackCount: number;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onNavigate: (view: AppView) => void;
+  onAdminSignOut: () => void;
+  onChangeStudentName: () => void;
+}
+
+const ADMIN_NAV: Array<{ view: AppView; label: string }> = [
+  { view: 'library', label: 'Đề thi' },
+  { view: 'create', label: 'Tạo đề' },
+  { view: 'admin_results', label: 'Bảng điểm' },
+  { view: 'admin_feedback', label: 'Thư góp ý' },
+  { view: 'admin_roles', label: 'Phân quyền' },
+];
+
+const STUDENT_NAV: Array<{ view: AppView; label: string }> = [
+  { view: 'library', label: 'Đề thi' },
+  { view: 'history', label: 'Lịch sử' },
+];
+
+export function TopBar({
+  currentView,
+  isAdmin,
+  unreadFeedbackCount,
+  theme,
+  onToggleTheme,
+  onNavigate,
+  onAdminSignOut,
+  onChangeStudentName,
+}: TopBarProps) {
+  const navItems = isAdmin ? ADMIN_NAV : STUDENT_NAV;
+
+  return (
+    <header className="sticky top-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)]">
+      <div className="max-w-[1280px] h-[58px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-6">
+        {/* Zone 1: Clean single-line brand wordmark */}
+        <button
+          type="button"
+          onClick={() => onNavigate('library')}
+          className="text-[19px] font-extrabold tracking-[-0.025em] text-[var(--text-primary)] whitespace-nowrap shrink-0 hover:opacity-80 transition-opacity"
+        >
+          Azota<span className="text-[var(--accent)]">VipPro</span>
+        </button>
+
+        {/* Zone 2: Role-specific single-line navigation links */}
+        <nav aria-label="Điều hướng chính" className="hidden md:flex items-center gap-6">
+          {navItems.map((item) => {
+            const active =
+              currentView === item.view || (item.view === 'history' && currentView === 'result');
+            const labelText =
+              item.view === 'admin_feedback' && unreadFeedbackCount > 0
+                ? `${item.label} (${unreadFeedbackCount})`
+                : item.label;
+            return (
+              <button
+                key={item.view}
+                type="button"
+                onClick={() => onNavigate(item.view)}
+                className={`relative py-1 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {labelText}
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 -bottom-[17px] h-[2px] bg-[var(--accent)] rounded-full"
+                  />
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Celestial theme switch + primary action */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={onAdminSignOut}
+              className="px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap shrink-0"
+            >
+              Đăng xuất
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onChangeStudentName}
+              className="px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap shrink-0"
+            >
+              Đổi tên
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Compact mobile tab strip */}
+      <nav
+        aria-label="Điều hướng di động"
+        className="md:hidden bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] px-1 flex items-center justify-around overflow-x-auto"
+      >
+        {navItems.map((item) => {
+          const active =
+            currentView === item.view || (item.view === 'history' && currentView === 'result');
+          const labelText =
+            item.view === 'admin_feedback' && unreadFeedbackCount > 0
+              ? `${item.label} (${unreadFeedbackCount})`
+              : item.label;
+          return (
+            <button
+              key={item.view}
+              type="button"
+              onClick={() => onNavigate(item.view)}
+              className={`flex-1 py-2.5 px-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'text-[var(--accent)] border-[var(--accent)]'
+                  : 'text-[var(--text-muted)] border-transparent'
+              }`}
+            >
+              {labelText}
+            </button>
+          );
+        })}
+      </nav>
+    </header>
+  );
+}

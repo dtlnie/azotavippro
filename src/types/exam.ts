@@ -1,0 +1,171 @@
+export type QuestionType = 'mcq' | 'true_false' | 'short_answer';
+
+export interface ExamOption {
+  label: string;
+  text: string;
+  image?: string;
+}
+
+export interface TrueFalseItem {
+  label: string;
+  text: string;
+  correct: boolean | null;
+}
+
+export interface ExamQuestion {
+  id: string;
+  number: number;
+  section?: string;
+  type: QuestionType;
+  prompt: string;
+  image?: string;
+  options: ExamOption[];
+  correctOption: string | null;
+  tfItems: TrueFalseItem[];
+  shortAnswer: string | null;
+  explanation?: string;
+  detectedBy?: 'underline' | 'color' | 'bold' | 'highlight' | 'asterisk' | 'answer_key' | 'manual' | null;
+}
+
+export interface ExamSettings {
+  durationMinutes: number;
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
+  allowInstantCheck: boolean;
+  totalPoints: number;
+}
+
+export interface Exam {
+  id: string;
+  title: string;
+  description?: string;
+  sourceName?: string;
+  sourceType: 'docx' | 'text' | 'sample';
+  isPublished?: boolean;
+  ownerId?: string;
+  createdAt: number;
+  updatedAt: number;
+  settings: ExamSettings;
+  questions: ExamQuestion[];
+}
+
+export type ExamMode = 'exam' | 'practice';
+
+export type QuestionAnswerValue =
+  | { type: 'mcq'; value: string }
+  | { type: 'true_false'; value: Record<string, boolean> }
+  | { type: 'short_answer'; value: string };
+
+export interface StudentIdentity {
+  name: string;
+  className: string;
+}
+
+export interface ExamDraft {
+  examId: string;
+  mode: ExamMode;
+  answers: Record<string, QuestionAnswerValue>;
+  flaggedIds: string[];
+  remainingSeconds: number;
+  startedAt: number;
+  currentIndex: number;
+  questionOrder: string[];
+  optionOrders: Record<string, string[]>;
+  retryOnlyWrong?: boolean;
+}
+
+export interface GradedQuestionDetail {
+  questionId: string;
+  number: number;
+  type: QuestionType;
+  status: 'correct' | 'partial' | 'wrong' | 'unanswered';
+  pointsEarned: number;
+  maxPoints: number;
+  userAnswer?: QuestionAnswerValue;
+}
+
+export interface ExamAttempt {
+  id: string;
+  examId: string;
+  examTitle: string;
+  studentName?: string;
+  studentClass?: string;
+  mode: ExamMode;
+  startedAt: number;
+  finishedAt: number;
+  durationSeconds: number;
+  score: number;
+  maxScore: number;
+  correctCount: number;
+  partialCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  totalQuestions: number;
+  answers: Record<string, QuestionAnswerValue>;
+  flaggedIds: string[];
+  details: GradedQuestionDetail[];
+  questionSnapshot: ExamQuestion[];
+  retryOnlyWrong?: boolean;
+}
+
+export interface RemoteAttempt {
+  id: string;
+  examId: string;
+  examTitle: string;
+  studentName: string;
+  studentClass: string;
+  mode: ExamMode;
+  score: number;
+  maxScore: number;
+  correctCount: number;
+  partialCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  totalQuestions: number;
+  durationSeconds: number;
+  createdAt: number;
+}
+
+export type FeedbackCategory = 'suggestion' | 'wrong_answer' | 'typo' | 'other';
+export type FeedbackStatus = 'unread' | 'read' | 'resolved';
+
+export interface FeedbackLetter {
+  id: string;
+  studentName: string;
+  studentClass: string;
+  examId: string;
+  examTitle: string;
+  attemptScore: number;
+  category: FeedbackCategory;
+  message: string;
+  status: FeedbackStatus;
+  adminReply: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  note: string;
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface ParseResult {
+  questions: ExamQuestion[];
+  detectedAnswerCount: number;
+  warnings: string[];
+  detectedFormatNotes: string[];
+}
+
+export type AppView =
+  | 'library'
+  | 'create'
+  | 'exam'
+  | 'result'
+  | 'history'
+  | 'guide'
+  | 'admin_results'
+  | 'admin_feedback'
+  | 'admin_roles';

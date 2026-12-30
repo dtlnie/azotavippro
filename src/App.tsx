@@ -1,0 +1,916 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { ShieldAlert } from 'lucide-react';
+import { AdminFeedbackView } from './components/AdminFeedbackView';
+import { AdminLoginView } from './components/AdminLoginView';
+import { AdminResultsView } from './components/AdminResultsView';
+import { AdminRolesView } from './components/AdminRolesView';
+import { CreatorView } from './components/CreatorView';
+import { ExamRunner } from './components/ExamRunner';
+import { HistoryView } from './components/HistoryView';
+import { LibraryView } from './components/LibraryView';
+import { ResultView } from './components/ResultView';
+import { StudentEntryView } from './components/StudentEntryModal';
+import { TopBar } from './components/TopBar';
+import { createInitialSampleExams } from './data/sampleExams';
+import {
+  auth,
+  getReadableFirestoreError,
+  googleProvider,
+  testConnection,
+} from './firebase';
+import type {
+  AdminUserRecord,
+  AppView,
+  Exam,
+  ExamAttempt,
+  ExamDraft,
+  ExamMode,
+  ExamQuestion,
+  FeedbackCategory,
+  FeedbackLetter,
+  FeedbackStatus,
+  QuestionAnswerValue,
+  RemoteAttempt,
+  StudentIdentity,
+} from './types/exam';
+import { gradeExamAttempt, shuffleArray } from './utils/examParser';
+import {
+  addAdminRecord,
+  checkIsAdminUser,
+  deleteAttemptFromFirestore,
+  deleteExamFromFirestore,
+  deleteFeedbackFromFirestore,
+  fetchAllAttemptsForAdmin,
+  fetchAllExamsForAdmin,
+  fetchAllFeedbacksForAdmin,
+  fetchPublishedExams,
+  listAdmins,
+  removeAdminRecord,
+  submitAttemptToFirestore,
+  submitFeedbackLetter,
+  toggleExamPublishStatus,
+  updateFeedbackByAdmin,
+  upsertExamToFirestore,
+} from './utils/firestoreService';
+import {
+  loadDraft,
+  loadMyAttempts,
+  loadStudentIdentity,
+  loadTheme,
+  saveDraft,
+  saveMyAttempts,
+  saveStudentIdentity,
+  saveTheme,
+} from './utils/storage';
+
+function buildDraft(
+  exam: Exam,
+  mode: ExamMode,
+  subsetQuestions?: ExamQuestion[],
+  retryOnlyWrong = false
+): ExamDraft {
+  const baseQuestions =
+    subsetQuestions && subsetQuestions.length > 0 ? subsetQuestions : exam.questions;
+  const ordered =
+    exam.settings.shuffleQuestions && !retryOnlyWrong
+      ? shuffleArray(baseQuestions)
+      : baseQuestions;
+  const optionOrders: Record<string, string[]> = {};
+  for (const q of ordered) {
+    if (q.type === 'mcq') {
+      const labels = q.options.map((o) => o.label);
+      optionOrders[q.id] = exam.settings.shuffleOptions ? shuffleArray(labels) : labels;
+    }
+  }
+
+  return {
+    examId: exam.id,
+    mode,
+    answers: {},
+    flaggedIds: [],
+    remainingSeconds: mode === 'practice' ? 0 : exam.settings.durationMinutes * 60,
+    startedAt: Date.now(),
+    currentIndex: 0,
+    questionOrder: ordered.map((q) => q.id),
+    optionOrders,
+    retryOnlyWrong,
+  };
+}
+
+function checkIsAdminPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /^\/admin(?:\/|$)/i.test(window.location.pathname);
+}
+
+export default function App() {
+  // Dual theme (JraiFast warm paper Light / deep navy Dark)
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => loadTheme());
+
+  // Route state (/admin vs /)
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminPath());
+
+  // Auth & RBAC state
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const [unauthorizedUser, setUnauthorizedUser] = useState<User | null>(null);
+
+  // Student identity (required for non-admin visitors)
+  const [student, setStudent] = useState<StudentIdentity | null>(() => loadStudentIdentity());
+  const [editingStudentName, setEditingStudentName] = useState(false);
+
+  // Shared Firestore state
+  const [exams, setExams] = useState<Exam[]>([]);
+  const [examsLoading, setExamsLoading] = useState(true);
+  const [seedingSamples, setSeedingSamples] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  // Admin-only collections
+  const [adminAttempts, setAdminAttempts] = useState<RemoteAttempt[]>([]);
+  const [adminAttemptsLoading, setAdminAttemptsLoading] = useState(false);
+  const [adminFeedbacks, setAdminFeedbacks] = useState<FeedbackLetter[]>([]);
+  const [adminFeedbacksLoading, setAdminFeedbacksLoading] = useState(false);
+  const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+
+  // Student local history & active exam draft (0 Firestore writes during exam!)
+  const [myAttempts, setMyAttempts] = useState<ExamAttempt[]>(() => loadMyAttempts());
+  const [activeDraft, setActiveDraft] = useState<ExamDraft | null>(() => loadDraft());
+
+  // Navigation
+  const [view, setView] = useState<AppView>('library');
+  const [createTab, setCreateTab] = useState<'docx' | 'text'>('docx');
+  const [editingExam, setEditingExam] = useState<Exam | null>(null);
+  const [runningExam, setRunningExam] = useState<Exam | null>(null);
+  const [runningDraft, setRunningDraft] = useState<ExamDraft | null>(null);
+  const [selectedAttempt, setSelectedAttempt] = useState<ExamAttempt | null>(null);
+
+  // Sync /admin route with browser Back / Forward buttons
+  useEffect(() => {
+    const onPopState = () => {
+      setIsAdminRoute(checkIsAdminPath());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateToPath = useCallback((path: string) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setIsAdminRoute(/^\/admin(?:\/|$)/i.test(path));
+  }, []);
+
+  // Sync theme to document root + meta theme-color
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.setAttribute('data-theme', theme);
+    saveTheme(theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', isDark ? '#080D18' : '#F6F5F0');
+    }
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  // Startup connection validation
+  useEffect(() => {
+    void testConnection();
+  }, []);
+
+  // Auth readiness & RBAC verification
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setAuthUser(user);
+      if (user) {
+        const ok = await checkIsAdminUser(user);
+        setIsAdmin(ok);
+        if (!ok) {
+          setUnauthorizedUser(user);
+        } else {
+          setUnauthorizedUser(null);
+          setAdminLoginError(null);
+        }
+      } else {
+        setIsAdmin(false);
+        setUnauthorizedUser(null);
+      }
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Load exams based on verified role (TTL cached for ~20+ concurrent students)
+  const loadExamsForCurrentRole = useCallback(
+    async (forceRefresh = false) => {
+      setExamsLoading(true);
+      setSyncError(null);
+      try {
+        const list = isAdmin
+          ? await fetchAllExamsForAdmin()
+          : await fetchPublishedExams(forceRefresh);
+        setExams(list);
+      } catch (err) {
+        setSyncError(getReadableFirestoreError(err));
+      } finally {
+        setExamsLoading(false);
+      }
+    },
+    [isAdmin]
+  );
+
+  useEffect(() => {
+    if (!authReady) return;
+    void loadExamsForCurrentRole(false);
+  }, [authReady, loadExamsForCurrentRole]);
+
+  // Persist student's own local attempt log
+  useEffect(() => {
+    saveMyAttempts(myAttempts);
+  }, [myAttempts]);
+
+  // Admin data loaders
+  const loadAdminAttempts = useCallback(async () => {
+    if (!isAdmin) return;
+    setAdminAttemptsLoading(true);
+    try {
+      const data = await fetchAllAttemptsForAdmin();
+      setAdminAttempts(data);
+    } catch (err) {
+      setSyncError(getReadableFirestoreError(err));
+    } finally {
+      setAdminAttemptsLoading(false);
+    }
+  }, [isAdmin]);
+
+  const loadAdminFeedbacks = useCallback(async () => {
+    if (!isAdmin) return;
+    setAdminFeedbacksLoading(true);
+    try {
+      const data = await fetchAllFeedbacksForAdmin();
+      setAdminFeedbacks(data);
+    } catch (err) {
+      setSyncError(getReadableFirestoreError(err));
+    } finally {
+      setAdminFeedbacksLoading(false);
+    }
+  }, [isAdmin]);
+
+  const loadAdminUsers = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const data = await listAdmins();
+      setAdminUsers(data);
+    } catch (err) {
+      setSyncError(getReadableFirestoreError(err));
+    }
+  }, [isAdmin]);
+
+  // Preload unread feedback count once when admin logs in
+  useEffect(() => {
+    if (isAdmin) {
+      void loadAdminFeedbacks();
+    } else {
+      setAdminAttempts([]);
+      setAdminFeedbacks([]);
+      setAdminUsers([]);
+    }
+  }, [isAdmin, loadAdminFeedbacks]);
+
+  // Guard admin-only routes strictly
+  useEffect(() => {
+    if (!authReady) return;
+    const adminOnlyViews: AppView[] = ['create', 'admin_results', 'admin_feedback', 'admin_roles'];
+    if (!isAdmin && adminOnlyViews.includes(view)) {
+      setView('library');
+    }
+  }, [authReady, isAdmin, view]);
+
+  const handleAdminSignIn = useCallback(async () => {
+    setAdminLoginError(null);
+    setAuthLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const ok = await checkIsAdminUser(cred.user);
+      if (!ok) {
+        setIsAdmin(false);
+        setUnauthorizedUser(cred.user);
+        setAdminLoginError('Tài khoản Google này không có quyền Quản trị.');
+      } else {
+        setIsAdmin(true);
+        setUnauthorizedUser(null);
+        setEditingStudentName(false);
+        navigateToPath('/admin');
+        setView('library');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
+        setAdminLoginError('Không thể đăng nhập Google. Vui lòng thử lại.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [navigateToPath]);
+
+  const handleAdminSignOut = useCallback(async () => {
+    await signOut(auth);
+    setIsAdmin(false);
+    setUnauthorizedUser(null);
+    setEditingExam(null);
+    setView('library');
+    navigateToPath('/');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [navigateToPath]);
+
+  const handleEnterAsStudent = useCallback((identity: StudentIdentity) => {
+    setStudent(identity);
+    saveStudentIdentity(identity);
+    setEditingStudentName(false);
+    setView('library');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleNavigate = useCallback(
+    (nextView: AppView) => {
+      if (nextView === 'create') {
+        if (!isAdmin) return;
+        setEditingExam(null);
+      }
+      if (nextView === 'admin_results') {
+        if (!isAdmin) return;
+        void loadAdminAttempts();
+      }
+      if (nextView === 'admin_feedback') {
+        if (!isAdmin) return;
+        void loadAdminFeedbacks();
+      }
+      if (nextView === 'admin_roles') {
+        if (!isAdmin) return;
+        void loadAdminUsers();
+      }
+      setView(nextView);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
+    [isAdmin, loadAdminAttempts, loadAdminFeedbacks, loadAdminUsers]
+  );
+
+  const handleOpenCreate = useCallback(
+    (tab: 'docx' | 'text') => {
+      if (!isAdmin) return;
+      setEditingExam(null);
+      setCreateTab(tab);
+      setView('create');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
+    [isAdmin]
+  );
+
+  const handleStartExam = useCallback((exam: Exam, mode: ExamMode) => {
+    const draft = buildDraft(exam, mode);
+    setActiveDraft(draft);
+    saveDraft(draft);
+    setRunningExam(exam);
+    setRunningDraft(draft);
+    setView('exam');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const handleResumeDraft = useCallback(() => {
+    if (!activeDraft) return;
+    const exam = exams.find((e) => e.id === activeDraft.examId);
+    if (!exam) {
+      setActiveDraft(null);
+      saveDraft(null);
+      return;
+    }
+    setRunningExam(exam);
+    setRunningDraft(activeDraft);
+    setView('exam');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [activeDraft, exams]);
+
+  const handleDiscardDraft = useCallback(() => {
+    setActiveDraft(null);
+    saveDraft(null);
+  }, []);
+
+  const handleSaveDraft = useCallback((draft: ExamDraft) => {
+    setActiveDraft(draft);
+    saveDraft(draft);
+  }, []);
+
+  const handleSaveExam = useCallback(
+    async (saved: Exam, startMode?: ExamMode) => {
+      if (!isAdmin || !authUser) {
+        throw new Error('Chỉ Quản trị viên mới có quyền lưu đề thi.');
+      }
+      const exists = exams.some((e) => e.id === saved.id);
+      const persisted = await upsertExamToFirestore({
+        exam: saved,
+        isNew: !exists,
+        ownerUid: authUser.uid,
+      });
+
+      setExams((prev) =>
+        exists ? prev.map((e) => (e.id === persisted.id ? persisted : e)) : [persisted, ...prev]
+      );
+      setEditingExam(null);
+
+      if (startMode) {
+        handleStartExam(persisted, startMode);
+      } else {
+        setView('library');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    },
+    [authUser, exams, handleStartExam, isAdmin]
+  );
+
+  const handleTogglePublish = useCallback(
+    async (examId: string, nextPublished: boolean) => {
+      if (!isAdmin) return;
+      try {
+        await toggleExamPublishStatus(examId, nextPublished);
+        setExams((prev) =>
+          prev.map((e) =>
+            e.id === examId ? { ...e, isPublished: nextPublished, updatedAt: Date.now() } : e
+          )
+        );
+      } catch (err) {
+        setSyncError(getReadableFirestoreError(err));
+      }
+    },
+    [isAdmin]
+  );
+
+  const handleEditExam = useCallback(
+    (exam: Exam) => {
+      if (!isAdmin) return;
+      setEditingExam(exam);
+      setCreateTab(exam.sourceType === 'docx' ? 'docx' : 'text');
+      setView('create');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
+    [isAdmin]
+  );
+
+  const handleDeleteExam = useCallback(
+    async (examId: string) => {
+      if (!isAdmin) return;
+      try {
+        await deleteExamFromFirestore(examId);
+        setExams((prev) => prev.filter((e) => e.id !== examId));
+        setActiveDraft((prev) => {
+          if (prev?.examId === examId) {
+            saveDraft(null);
+            return null;
+          }
+          return prev;
+        });
+      } catch (err) {
+        setSyncError(getReadableFirestoreError(err));
+      }
+    },
+    [isAdmin]
+  );
+
+  const handleSeedSamples = useCallback(async () => {
+    if (!isAdmin || !authUser) return;
+    setSeedingSamples(true);
+    setSyncError(null);
+    try {
+      const samples = createInitialSampleExams().map((ex) => ({
+        ...ex,
+        isPublished: true,
+      }));
+      const savedList: Exam[] = [];
+      for (const s of samples) {
+        const saved = await upsertExamToFirestore({
+          exam: s,
+          isNew: true,
+          ownerUid: authUser.uid,
+        });
+        savedList.push(saved);
+      }
+      setExams((prev) => [...savedList, ...prev]);
+    } catch (err) {
+      setSyncError(getReadableFirestoreError(err));
+    } finally {
+      setSeedingSamples(false);
+    }
+  }, [authUser, isAdmin]);
+
+  const handleSubmitAttempt = useCallback(
+    (params: {
+      answers: Record<string, QuestionAnswerValue>;
+      flaggedIds: string[];
+      durationSeconds: number;
+      orderedQuestions: ExamQuestion[];
+    }) => {
+      if (!runningExam || !runningDraft) return;
+      const graded = gradeExamAttempt(
+        params.orderedQuestions,
+        params.answers,
+        runningExam.settings.totalPoints
+      );
+
+      const submitterName = isAdmin
+        ? authUser?.displayName || authUser?.email || 'Admin'
+        : student?.name || 'Học sinh';
+      const submitterClass = isAdmin ? 'Quản trị' : student?.className || '';
+
+      const attempt: ExamAttempt = {
+        id: `att_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        examId: runningExam.id,
+        examTitle: runningExam.title,
+        studentName: submitterName,
+        studentClass: submitterClass,
+        mode: runningDraft.mode,
+        startedAt: runningDraft.startedAt,
+        finishedAt: Date.now(),
+        durationSeconds: params.durationSeconds,
+        score: graded.score,
+        maxScore: graded.maxScore,
+        correctCount: graded.correctCount,
+        partialCount: graded.partialCount,
+        wrongCount: graded.wrongCount,
+        unansweredCount: graded.unansweredCount,
+        totalQuestions: params.orderedQuestions.length,
+        answers: params.answers,
+        flaggedIds: params.flaggedIds,
+        details: graded.details,
+        questionSnapshot: params.orderedQuestions,
+        retryOnlyWrong: runningDraft.retryOnlyWrong,
+      };
+
+      // Save locally for immediate student review & history
+      setMyAttempts((prev) => [attempt, ...prev]);
+      setActiveDraft(null);
+      saveDraft(null);
+      setSelectedAttempt(attempt);
+      setRunningExam(null);
+      setRunningDraft(null);
+      setView('result');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+
+      // Single lightweight Firestore write on exam submit (only non-retry real attempts)
+      if (!runningDraft.retryOnlyWrong) {
+        void submitAttemptToFirestore(attempt).catch((err) => {
+          console.error('Failed to sync attempt to Firestore:', err);
+        });
+      }
+    },
+    [authUser, isAdmin, runningDraft, runningExam, student]
+  );
+
+  const handleSendFeedback = useCallback(
+    async (params: { category: FeedbackCategory; message: string; attempt: ExamAttempt }) => {
+      await submitFeedbackLetter({
+        studentName: params.attempt.studentName || student?.name || 'Học sinh',
+        studentClass: params.attempt.studentClass || student?.className || '',
+        examId: params.attempt.examId,
+        examTitle: params.attempt.examTitle,
+        attemptScore: params.attempt.score,
+        category: params.category,
+        message: params.message,
+      });
+      if (isAdmin) {
+        void loadAdminFeedbacks();
+      }
+    },
+    [isAdmin, loadAdminFeedbacks, student]
+  );
+
+  const handleUpdateFeedback = useCallback(
+    async (id: string, status: FeedbackStatus, adminReply: string) => {
+      if (!isAdmin) return;
+      await updateFeedbackByAdmin({ feedbackId: id, status, adminReply });
+      setAdminFeedbacks((prev) =>
+        prev.map((f) => (f.id === id ? { ...f, status, adminReply, updatedAt: Date.now() } : f))
+      );
+    },
+    [isAdmin]
+  );
+
+  const handleDeleteFeedback = useCallback(
+    async (id: string) => {
+      if (!isAdmin) return;
+      await deleteFeedbackFromFirestore(id);
+      setAdminFeedbacks((prev) => prev.filter((f) => f.id !== id));
+    },
+    [isAdmin]
+  );
+
+  const handleDeleteRemoteAttempt = useCallback(
+    async (attemptId: string) => {
+      if (!isAdmin) return;
+      await deleteAttemptFromFirestore(attemptId);
+      setAdminAttempts((prev) => prev.filter((a) => a.id !== attemptId));
+    },
+    [isAdmin]
+  );
+
+  const handleAddAdmin = useCallback(
+    async (params: { uid: string; email: string; note: string }) => {
+      if (!isAdmin || !authUser) return;
+      await addAdminRecord({ ...params, createdBy: authUser.uid });
+      await loadAdminUsers();
+    },
+    [authUser, isAdmin, loadAdminUsers]
+  );
+
+  const handleRemoveAdmin = useCallback(
+    async (uid: string) => {
+      if (!isAdmin) return;
+      await removeAdminRecord(uid);
+      setAdminUsers((prev) => prev.filter((a) => a.uid !== uid));
+    },
+    [isAdmin]
+  );
+
+  const handleRetryAll = useCallback(
+    (examId: string) => {
+      const exam = exams.find((e) => e.id === examId);
+      if (exam) {
+        handleStartExam(exam, 'exam');
+      } else {
+        setView('library');
+      }
+    },
+    [exams, handleStartExam]
+  );
+
+  const handleRetryWrong = useCallback((attempt: ExamAttempt) => {
+    const wrongIds = new Set(
+      attempt.details.filter((d) => d.status !== 'correct').map((d) => d.questionId)
+    );
+    const subset = attempt.questionSnapshot.filter((q) => wrongIds.has(q.id));
+    if (subset.length === 0) return;
+
+    const tempExam: Exam = {
+      id: attempt.examId,
+      title: `${attempt.examTitle} (Ôn câu sai)`,
+      sourceType: 'text',
+      isPublished: true,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      settings: {
+        durationMinutes: Math.max(5, Math.ceil(subset.length * 1.5)),
+        shuffleQuestions: false,
+        shuffleOptions: false,
+        allowInstantCheck: true,
+        totalPoints: 10,
+      },
+      questions: subset,
+    };
+
+    const draft = buildDraft(tempExam, 'practice', subset, true);
+    setRunningExam(tempExam);
+    setRunningDraft(draft);
+    setActiveDraft(draft);
+    saveDraft(draft);
+    setView('exam');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  // Auth loading gate
+  if (!authReady) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center">
+        <div className="text-center">
+          <span className="text-2xl font-extrabold tracking-[-0.025em] text-[var(--text-primary)]">
+            Azota<span className="text-[var(--accent)]">VipPro</span>
+          </span>
+          <p className="mt-2 text-xs text-[var(--text-muted)]">Đang khởi động...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Signed in with a non-admin Google account: show clear RBAC denial + UID
+  if (unauthorizedUser && !isAdmin) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center p-4">
+        <div className="max-w-md w-full jf-card-elevated p-7 text-center animate-panel-enter">
+          <ShieldAlert className="w-10 h-10 text-[var(--danger)] mx-auto" />
+          <h1 className="mt-3 text-lg font-bold text-[var(--text-primary)]">
+            Tài khoản không có quyền Quản trị
+          </h1>
+          <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
+            <strong>{unauthorizedUser.email}</strong> chưa được cấp quyền Admin trên AzotaVipPro. Bạn có thể đăng xuất để quay lại làm bài như học sinh, hoặc gửi UID bên dưới cho chủ hệ thống để được cấp quyền.
+          </p>
+          <div className="mt-4 p-3 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] break-all">
+            UID: {unauthorizedUser.uid}
+          </div>
+          <div className="mt-5 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={handleAdminSignOut}
+              className="w-full py-2.5 text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[12px] hover:bg-[var(--accent-hover)] transition-colors"
+            >
+              Đăng xuất &amp; vào làm bài như học sinh
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Active 120fps exam runner
+  if (view === 'exam' && runningExam && runningDraft) {
+    return (
+      <ExamRunner
+        exam={runningExam}
+        mode={runningDraft.mode}
+        initialDraft={runningDraft}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onSaveDraft={handleSaveDraft}
+        onSubmitAttempt={handleSubmitAttempt}
+        onExit={() => {
+          setView('library');
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        }}
+      />
+    );
+  }
+
+  // Dedicated /admin route: require verified Admin sign-in
+  if (isAdminRoute && !isAdmin) {
+    return (
+      <AdminLoginView
+        authLoading={authLoading}
+        error={adminLoginError}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onAdminSignIn={() => void handleAdminSignIn()}
+        onBackToStudent={() => {
+          setAdminLoginError(null);
+          navigateToPath('/');
+        }}
+      />
+    );
+  }
+
+  // Non-admin visitors on / must enter their name first (or change name)
+  if (!isAdmin && (!student || editingStudentName)) {
+    return (
+      <StudentEntryView
+        initialStudent={student}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onEnterAsStudent={handleEnterAsStudent}
+        onCancel={student ? () => setEditingStudentName(false) : undefined}
+      />
+    );
+  }
+
+  const unreadFeedbackCount = isAdmin
+    ? adminFeedbacks.filter((f) => f.status === 'unread').length
+    : 0;
+
+  return (
+    <div className="min-h-dvh flex flex-col">
+      <TopBar
+        currentView={view}
+        isAdmin={isAdmin}
+        unreadFeedbackCount={unreadFeedbackCount}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onNavigate={handleNavigate}
+        onAdminSignOut={() => void handleAdminSignOut()}
+        onChangeStudentName={() => setEditingStudentName(true)}
+      />
+
+      {syncError ? (
+        <div className="max-w-[1280px] w-full mx-auto px-4 sm:px-6 pt-4">
+          <div className="p-3 rounded-[10px] bg-[var(--danger-soft)] border border-[var(--danger)]/30 text-xs font-medium text-[var(--danger)] flex items-center justify-between gap-3">
+            <span>{syncError}</span>
+            <button
+              type="button"
+              onClick={() => setSyncError(null)}
+              className="font-semibold hover:underline shrink-0"
+            >
+              Đóng
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex-1">
+        {view === 'library' ? (
+          <LibraryView
+            exams={exams}
+            attempts={myAttempts}
+            activeDraft={activeDraft}
+            isAdmin={isAdmin}
+            student={student}
+            loading={examsLoading}
+            seeding={seedingSamples}
+            onRefresh={() => void loadExamsForCurrentRole(true)}
+            onSeedSamples={() => void handleSeedSamples()}
+            onStartExam={handleStartExam}
+            onResumeDraft={handleResumeDraft}
+            onDiscardDraft={handleDiscardDraft}
+            onEditExam={handleEditExam}
+            onDeleteExam={(id) => void handleDeleteExam(id)}
+            onTogglePublish={(id, next) => void handleTogglePublish(id, next)}
+            onOpenCreate={handleOpenCreate}
+            onChangeStudentName={() => setEditingStudentName(true)}
+          />
+        ) : null}
+
+        {view === 'create' && isAdmin ? (
+          <CreatorView
+            initialTab={createTab}
+            editingExam={editingExam}
+            onSaveExam={handleSaveExam}
+            onCancel={() => handleNavigate('library')}
+          />
+        ) : null}
+
+        {view === 'result' && selectedAttempt ? (
+          <ResultView
+            attempt={selectedAttempt}
+            studentName={
+              isAdmin ? authUser?.displayName || authUser?.email || 'Admin' : student?.name || 'Học sinh'
+            }
+            studentClass={isAdmin ? 'Quản trị' : student?.className || ''}
+            onRetryAll={handleRetryAll}
+            onRetryWrong={handleRetryWrong}
+            onBackToLibrary={() => handleNavigate('library')}
+            onSendFeedback={handleSendFeedback}
+          />
+        ) : null}
+
+        {view === 'history' && !isAdmin ? (
+          <HistoryView
+            attempts={myAttempts}
+            onViewAttempt={(att) => {
+              setSelectedAttempt(att);
+              setView('result');
+              window.scrollTo({ top: 0, behavior: 'instant' });
+            }}
+            onDeleteAttempt={(id) => setMyAttempts((prev) => prev.filter((a) => a.id !== id))}
+            onGoToLibrary={() => handleNavigate('library')}
+          />
+        ) : null}
+
+        {view === 'admin_results' && isAdmin ? (
+          <AdminResultsView
+            exams={exams}
+            attempts={adminAttempts}
+            loading={adminAttemptsLoading}
+            onRefresh={() => void loadAdminAttempts()}
+            onDeleteAttempt={(id) => void handleDeleteRemoteAttempt(id)}
+          />
+        ) : null}
+
+        {view === 'admin_feedback' && isAdmin ? (
+          <AdminFeedbackView
+            feedbacks={adminFeedbacks}
+            loading={adminFeedbacksLoading}
+            onRefresh={() => void loadAdminFeedbacks()}
+            onUpdateFeedback={handleUpdateFeedback}
+            onDeleteFeedback={(id) => void handleDeleteFeedback(id)}
+          />
+        ) : null}
+
+        {view === 'admin_roles' && isAdmin && authUser ? (
+          <AdminRolesView
+            currentUid={authUser.uid}
+            currentEmail={authUser.email || ''}
+            admins={adminUsers}
+            onAddAdmin={handleAddAdmin}
+            onRemoveAdmin={handleRemoveAdmin}
+          />
+        ) : null}
+      </div>
+
+      <footer className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+          <span>AzotaVipPro · Hệ thống thi trắc nghiệm trực tuyến</span>
+          <span>
+            {isAdmin
+              ? `Quản trị viên: ${authUser?.email || ''}`
+              : student
+                ? `Thí sinh: ${student.name}${student.className ? ` · ${student.className}` : ''}`
+                : ''}
+          </span>
+        </div>
+      </footer>
+    </div>
+  );
+}

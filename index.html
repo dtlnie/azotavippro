@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="vi" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>AzotaVipPro — Thi Trắc Nghiệm &amp; Quản Trị Đề</title>
+    <meta name="description" content="Nền tảng tạo và thi trắc nghiệm mượt mà 120fps với phân quyền Admin/Học sinh rõ ràng, tải file Word (.docx), dán văn bản và hòm thư góp ý." />
+    <meta property="og:title" content="AzotaVipPro — Thi Trắc Nghiệm &amp; Quản Trị Đề" />
+    <meta property="og:description" content="Nhập tên, chọn đề thi trắc nghiệm mượt mà 120fps và gửi góp ý trực tiếp cho Admin sau khi hoàn thành." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#F6F5F0" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      try {
+        var t = localStorage.getItem('azotavippro_theme_v1');
+        var isDark = t === 'dark';
+        document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+        if (isDark) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

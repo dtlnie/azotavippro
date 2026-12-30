@@ -1,0 +1,884 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ClipboardPaste,
+  FileUp,
+  Play,
+  Plus,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { SAMPLE_GDPT2018_TEXT, SAMPLE_MCQ_TEXT } from '../data/sampleExams';
+import type { Exam, ExamMode, ExamQuestion, QuestionType } from '../types/exam';
+import {
+  createBlankQuestion,
+  parseDocxToQuestions,
+  parsePlainTextToQuestions,
+} from '../utils/examParser';
+
+interface CreatorViewProps {
+  initialTab: 'docx' | 'text';
+  editingExam: Exam | null;
+  prefillText?: string | null;
+  onClearPrefill?: () => void;
+  onSaveExam: (exam: Exam, startMode?: ExamMode) => Promise<void>;
+  onCancel: () => void;
+}
+
+const DETECT_LABEL: Record<string, string> = {
+  underline: 'Gạch chân',
+  color: 'Tô màu',
+  bold: 'In đậm',
+  highlight: 'Tô nền',
+  asterisk: 'Dấu *',
+  answer_key: 'Bảng đáp án',
+  manual: 'Chỉnh tay',
+};
+
+export function CreatorView({
+  initialTab,
+  editingExam,
+  prefillText,
+  onClearPrefill,
+  onSaveExam,
+  onCancel,
+}: CreatorViewProps) {
+  const [inputTab, setInputTab] = useState<'docx' | 'text'>(
+    editingExam ? (editingExam.sourceType === 'docx' ? 'docx' : 'text') : initialTab
+  );
+  const [title, setTitle] = useState(editingExam?.title || '');
+  const [sourceName, setSourceName] = useState(editingExam?.sourceName || '');
+  const [sourceType, setSourceType] = useState<'docx' | 'text'>(
+    editingExam?.sourceType === 'docx' ? 'docx' : 'text'
+  );
+  const [rawText, setRawText] = useState('');
+  const [questions, setQuestions] = useState<ExamQuestion[]>(editingExam?.questions || []);
+  const [durationMinutes, setDurationMinutes] = useState(
+    editingExam?.settings.durationMinutes ?? 30
+  );
+  const [shuffleQuestions, setShuffleQuestions] = useState(
+    editingExam?.settings.shuffleQuestions ?? false
+  );
+  const [shuffleOptions, setShuffleOptions] = useState(
+    editingExam?.settings.shuffleOptions ?? false
+  );
+  const [allowInstantCheck, setAllowInstantCheck] = useState(
+    editingExam?.settings.allowInstantCheck ?? true
+  );
+  const [isPublished, setIsPublished] = useState(editingExam?.isPublished ?? true);
+  const [parsing, setParsing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [formatNotes, setFormatNotes] = useState<string[]>([]);
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewRefs = useRef<Record<string, HTMLElement | null>>({});
+
+  useEffect(() => {
+    if (!editingExam) {
+      setInputTab(initialTab);
+    }
+  }, [initialTab, editingExam]);
+
+  useEffect(() => {
+    if (prefillText) {
+      setInputTab('text');
+      setSourceType('text');
+      setRawText(prefillText);
+      const parsed = parsePlainTextToQuestions(prefillText);
+      setQuestions(parsed.questions);
+      setFormatNotes(parsed.detectedFormatNotes);
+      if (!title.trim()) {
+        setTitle('Đề tạo nhanh từ văn bản mẫu');
+      }
+      onClearPrefill?.();
+    }
+  }, [prefillText, onClearPrefill, title]);
+
+  const handleParsePlainText = useCallback(
+    (text: string) => {
+      setRawText(text);
+      setErrorMessage(null);
+      if (!text.trim()) {
+        if (!editingExam) {
+          setQuestions([]);
+          setFormatNotes([]);
+        }
+        return;
+      }
+      setSourceType('text');
+      const result = parsePlainTextToQuestions(text);
+      setQuestions(result.questions);
+      setFormatNotes(result.detectedFormatNotes);
+      if (!title.trim() && result.questions.length > 0) {
+        const suggested = Math.max(5, Math.ceil(result.questions.length * 1.5));
+        setDurationMinutes(suggested);
+      }
+    },
+    [editingExam, title]
+  );
+
+  const handleDocxFile = useCallback(
+    async (file: File) => {
+      setErrorMessage(null);
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith('.docx')) {
+        if (lower.endsWith('.doc')) {
+          setErrorMessage(
+            'Trình duyệt chỉ hỗ trợ định dạng Word hiện đại (.docx). Hãy mở file .doc trong Word rồi chọn Save As (.docx) hoặc copy dán vào tab "Dán văn bản thuần".'
+          );
+        } else {
+          setErrorMessage('Vui lòng chọn file Word có đuôi .docx.');
+        }
+        return;
+      }
+
+      setParsing(true);
+      try {
+        const parsed = await parseDocxToQuestions(file);
+        setQuestions(parsed.questions);
+        setFormatNotes(parsed.detectedFormatNotes);
+        setSourceName(file.name);
+        setSourceType('docx');
+        if (!title.trim()) {
+          setTitle(file.name.replace(/\.docx$/i, '').replace(/[_-]+/g, ' ').trim());
+        }
+        if (parsed.questions.length > 0) {
+          setDurationMinutes(Math.max(5, Math.ceil(parsed.questions.length * 1.5)));
+        } else {
+          setErrorMessage(
+            'Chưa tách được câu hỏi từ file Word này. Kiểm tra lại cấu trúc "Câu 1:", "A.", "B." hoặc dùng tab "Dán văn bản thuần".'
+          );
+        }
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Có lỗi khi đọc file .docx.');
+      } finally {
+        setParsing(false);
+      }
+    },
+    [title]
+  );
+
+  const missingAnswerIndices = useMemo(() => {
+    const missing: Array<{ id: string; number: number }> = [];
+    questions.forEach((q) => {
+      const ok =
+        (q.type === 'mcq' && Boolean(q.correctOption)) ||
+        (q.type === 'true_false' && q.tfItems.length > 0 && q.tfItems.every((i) => i.correct !== null)) ||
+        (q.type === 'short_answer' && Boolean(q.shortAnswer && q.shortAnswer.trim()));
+      if (!ok) {
+        missing.push({ id: q.id, number: q.number });
+      }
+    });
+    return missing;
+  }, [questions]);
+
+  const missingAnswerIdSet = useMemo(
+    () => new Set(missingAnswerIndices.map((m) => m.id)),
+    [missingAnswerIndices]
+  );
+
+  const jumpToQuestion = (id: string) => {
+    const el = previewRefs.current[id];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
+  const updateQuestion = (id: string, patch: Partial<ExamQuestion>) => {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, ...patch, detectedBy: 'manual' } : q))
+    );
+  };
+
+  const handleOptionCorrectToggle = (qId: string, label: string) => {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === qId ? { ...q, correctOption: label, detectedBy: 'manual' } : q))
+    );
+  };
+
+  const handleOptionTextChange = (qId: string, label: string, text: string) => {
+    setQuestions((prev) =>
+      prev.map((q) =>
+        q.id === qId
+          ? {
+              ...q,
+              options: q.options.map((o) => (o.label === label ? { ...o, text } : o)),
+            }
+          : q
+      )
+    );
+  };
+
+  const handleTfCorrectChange = (qId: string, label: string, val: boolean) => {
+    setQuestions((prev) =>
+      prev.map((q) =>
+        q.id === qId
+          ? {
+              ...q,
+              tfItems: q.tfItems.map((it) => (it.label === label ? { ...it, correct: val } : it)),
+              detectedBy: 'manual',
+            }
+          : q
+      )
+    );
+  };
+
+  const handleTfTextChange = (qId: string, label: string, text: string) => {
+    setQuestions((prev) =>
+      prev.map((q) =>
+        q.id === qId
+          ? {
+              ...q,
+              tfItems: q.tfItems.map((it) => (it.label === label ? { ...it, text } : it)),
+            }
+          : q
+      )
+    );
+  };
+
+  const handleAddQuestion = (type: QuestionType) => {
+    const newQ = createBlankQuestion(questions.length + 1, type);
+    setQuestions((prev) => [...prev, newQ]);
+    setEditingQuestionId(newQ.id);
+    requestAnimationFrame(() => {
+      previewRefs.current[newQ.id]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
+  const handleDeleteQuestion = (id: string) => {
+    setQuestions((prev) =>
+      prev.filter((q) => q.id !== id).map((q, idx) => ({ ...q, number: idx + 1 }))
+    );
+  };
+
+  const buildExamObject = (): Exam | null => {
+    if (questions.length === 0) {
+      setErrorMessage('Bạn cần có ít nhất 1 câu hỏi trước khi lưu đề.');
+      return null;
+    }
+    const cleanTitle = title.trim() || `Đề kiểm tra ${questions.length} câu`;
+    const now = Date.now();
+    return {
+      id: editingExam?.id || `exam_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      title: cleanTitle,
+      sourceName: sourceName || (sourceType === 'text' ? 'Văn bản dán' : 'File Word'),
+      sourceType: editingExam?.sourceType || sourceType,
+      isPublished,
+      createdAt: editingExam?.createdAt || now,
+      updatedAt: now,
+      settings: {
+        durationMinutes: Math.max(1, Math.min(300, Number(durationMinutes) || 15)),
+        shuffleQuestions,
+        shuffleOptions,
+        allowInstantCheck,
+        totalPoints: 10,
+      },
+      questions: questions.map((q, i) => ({ ...q, number: i + 1 })),
+    };
+  };
+
+  const handleSubmit = async (startMode?: ExamMode) => {
+    const exam = buildExamObject();
+    if (!exam) return;
+    setErrorMessage(null);
+    setSaving(true);
+    try {
+      await onSaveExam(exam, startMode);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Không thể lưu đề thi lên hệ thống. Vui lòng thử lại.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <main className="max-w-[1360px] mx-auto px-4 sm:px-6 pt-6 pb-16 animate-panel-enter">
+      {/* Header action bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[var(--border-hairline)]">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Quay lại thư viện"
+            className="p-2 text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-subtle)] transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+              {editingExam ? 'Chỉnh sửa đề thi' : 'Tạo đề thi mới'}
+            </h1>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              Tự động tách câu hỏi, ảnh minh họa và nhận diện đáp án chuẩn Azota
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={saving || parsing}
+            onClick={() => void handleSubmit()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-subtle)] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Save className="w-4 h-4" />
+            {saving ? 'Đang lưu...' : 'Lưu đề'}
+          </button>
+          <button
+            type="button"
+            disabled={saving || parsing}
+            onClick={() => void handleSubmit('exam')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] hover:bg-[var(--accent-hover)] disabled:opacity-60 active:scale-[0.98] transition-[background-color,transform] whitespace-nowrap shrink-0"
+          >
+            <Play className="w-4 h-4" />
+            {saving ? 'Đang lưu...' : 'Lưu & Thi ngay'}
+          </button>
+        </div>
+      </div>
+
+      {/* Main 2-column split workspace */}
+      <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT PANE: Upload / Paste Input + Exam Settings */}
+        <section className="lg:col-span-5 flex flex-col gap-5">
+          {/* Exam title & settings */}
+          <div className="jf-card p-5">
+            <label htmlFor="exam-title-input" className="block text-xs font-semibold text-[var(--text-secondary)]">
+              Tên đề thi
+            </label>
+            <input
+              id="exam-title-input"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Ví dụ: Kiểm tra 15 phút Vật lí 12 - Chương 1"
+              className="jf-input mt-1.5 w-full h-10 px-3.5 text-sm"
+            />
+
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="exam-duration-input"
+                  className="block text-xs font-semibold text-[var(--text-secondary)]"
+                >
+                  Thời gian làm (phút)
+                </label>
+                <input
+                  id="exam-duration-input"
+                  type="number"
+                  min={1}
+                  max={300}
+                  value={durationMinutes}
+                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                  className="jf-input mt-1.5 w-full h-10 px-3.5 text-sm font-mono tabular-nums"
+                />
+              </div>
+              <div>
+                <span className="block text-xs font-semibold text-[var(--text-secondary)]">Thang điểm</span>
+                <div className="mt-1.5 h-10 px-3.5 flex items-center text-sm font-mono tabular-nums text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px]">
+                  10 điểm
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 pt-4 border-t border-[var(--border-hairline)] grid grid-cols-1 gap-2.5 text-sm text-[var(--text-secondary)]">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <span>Đảo thứ tự câu hỏi</span>
+                <input
+                  type="checkbox"
+                  checked={shuffleQuestions}
+                  onChange={(e) => setShuffleQuestions(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <span>Đảo đáp án A, B, C, D</span>
+                <input
+                  type="checkbox"
+                  checked={shuffleOptions}
+                  onChange={(e) => setShuffleOptions(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <span>Cho phép kiểm tra đáp án khi luyện tập</span>
+                <input
+                  type="checkbox"
+                  checked={allowInstantCheck}
+                  onChange={(e) => setAllowInstantCheck(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 cursor-pointer pt-2 border-t border-[var(--border-hairline)]">
+                <span className="font-semibold text-[var(--text-primary)]">Công khai cho học sinh ngay</span>
+                <input
+                  type="checkbox"
+                  checked={isPublished}
+                  onChange={(e) => setIsPublished(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Input source switcher */}
+          <div className="jf-card p-5">
+            <div className="flex items-center gap-1 p-1 bg-[var(--bg-subtle)] rounded-[10px]">
+              <button
+                type="button"
+                onClick={() => setInputTab('docx')}
+                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold rounded-[8px] transition-colors whitespace-nowrap ${
+                  inputTab === 'docx'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                Tải file Word (.docx)
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputTab('text')}
+                className={`flex-1 inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold rounded-[8px] transition-colors whitespace-nowrap ${
+                  inputTab === 'text'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                Dán văn bản thuần
+              </button>
+            </div>
+
+            {inputTab === 'docx' ? (
+              <div className="mt-4">
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDragging(false);
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) void handleDocxFile(file);
+                  }}
+                  onClick={() => fileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  className={`border-2 border-dashed rounded-[12px] px-5 py-10 text-center transition-colors ${
+                    isDragging
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border-strong)] bg-[var(--bg-subtle)]/60 hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/50'
+                  }`}
+                >
+                  <Upload className="w-7 h-7 text-[var(--accent)] mx-auto" />
+                  <p className="mt-3 text-sm font-bold text-[var(--text-primary)]">
+                    {parsing ? 'Đang tách câu hỏi từ file Word...' : 'Kéo thả file Word (.docx) vào đây'}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--text-muted)]">
+                    hoặc bấm để chọn file từ máy tính
+                  </p>
+                  {sourceName && sourceType === 'docx' ? (
+                    <p className="mt-3 text-xs font-semibold text-[var(--success)]">
+                      Đã nạp: {sourceName}
+                    </p>
+                  ) : null}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".docx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleDocxFile(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+
+                <div className="mt-4 text-xs text-[var(--text-secondary)] leading-relaxed space-y-1">
+                  <p className="font-semibold text-[var(--text-primary)]">Tự động nhận diện đáp án chuẩn Azota:</p>
+                  <p>· Đáp án gạch chân, tô màu đỏ/xanh, bôi vàng (highlight) hoặc in đậm</p>
+                  <p>· Đánh dấu * trước đáp án (ví dụ: *B. Hà Nội)</p>
+                  <p>· Bảng ĐÁP ÁN ở cuối đề và ảnh minh họa nhúng trong câu hỏi</p>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                    Nội dung câu hỏi (dán trực tiếp)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleParsePlainText(SAMPLE_MCQ_TEXT)}
+                      className="text-xs font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                    >
+                      Nạp mẫu Trắc nghiệm
+                    </button>
+                    <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => handleParsePlainText(SAMPLE_GDPT2018_TEXT)}
+                      className="text-xs font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                    >
+                      Nạp mẫu Đúng/Sai
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  value={rawText}
+                  onChange={(e) => handleParsePlainText(e.target.value)}
+                  placeholder={`Câu 1: Thủ đô của Việt Nam là gì?\nA. TP. Hồ Chí Minh\n*B. Hà Nội\nC. Đà Nẵng\nD. Huế\nLời giải: Hà Nội là thủ đô của Việt Nam.`}
+                  className="jf-input w-full h-[320px] p-3.5 text-sm font-mono leading-relaxed bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] resize-y"
+                />
+                <p className="mt-2 text-xs text-[var(--text-muted)]">
+                  Mỗi lần dán hoặc sửa, danh sách câu hỏi bên phải tự cập nhật ngay lập tức.
+                </p>
+              </div>
+            )}
+
+            {errorMessage ? (
+              <div className="mt-4 p-3 rounded-[10px] bg-[var(--danger-soft)] border border-[var(--danger)]/35 flex items-start gap-2 text-xs text-[var(--danger)]">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMessage}</span>
+              </div>
+            ) : null}
+
+            {formatNotes.length > 0 ? (
+              <div className="mt-4 p-3 rounded-[10px] bg-[var(--success-soft)] border border-[var(--success)]/35 text-xs text-[var(--success)] space-y-1">
+                {formatNotes.map((note) => (
+                  <div key={note} className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{note}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        {/* RIGHT PANE: Live Parsed Question Preview & Inline Editor */}
+        <section className="lg:col-span-7 flex flex-col gap-4">
+          <div className="jf-card p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm font-bold text-[var(--text-primary)] tabular-nums">
+              Xem trước đề thi ({questions.length} câu)
+              {questions.length > 0 ? (
+                <span className="ml-2 font-normal text-xs text-[var(--text-muted)]">
+                  · {questions.length - missingAnswerIndices.length}/{questions.length} câu đã có đáp án
+                </span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleAddQuestion('mcq')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Trắc nghiệm
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddQuestion('true_false')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Đúng/Sai
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddQuestion('short_answer')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Trả lời ngắn
+              </button>
+            </div>
+          </div>
+
+          {/* Missing answers quick jump bar */}
+          {missingAnswerIndices.length > 0 ? (
+            <div className="bg-[var(--amber-soft)] border border-[var(--amber)]/35 rounded-[12px] px-4 py-3 flex flex-wrap items-center gap-2 text-xs text-[var(--amber)]">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span className="font-semibold">
+                {missingAnswerIndices.length} câu chưa đủ đáp án đúng:
+              </span>
+              {missingAnswerIndices.slice(0, 12).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => jumpToQuestion(item.id)}
+                  className="px-2 py-0.5 font-mono font-semibold bg-[var(--bg-surface)] border border-[var(--amber)]/40 rounded-[6px] hover:bg-[var(--amber-soft)] transition-colors tabular-nums"
+                >
+                  Câu {item.number}
+                </button>
+              ))}
+              {missingAnswerIndices.length > 12 ? (
+                <span>…và {missingAnswerIndices.length - 12} câu khác</span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {questions.length === 0 ? (
+            <div className="jf-card px-6 py-16 text-center">
+              <p className="text-sm font-bold text-[var(--text-primary)]">Chưa có câu hỏi nào để xem trước</p>
+              <p className="mt-1.5 text-xs text-[var(--text-muted)] max-w-sm mx-auto">
+                Tải file Word (.docx), dán văn bản thuần bên trái hoặc bấm nút nạp mẫu để xem cách hệ thống tách đề tự động.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {questions.map((q) => {
+                const isEditing = editingQuestionId === q.id;
+                const missing = missingAnswerIdSet.has(q.id);
+
+                return (
+                  <article
+                    key={q.id}
+                    ref={(el) => {
+                      previewRefs.current[q.id] = el;
+                    }}
+                    className={`q-card-contain jf-card p-5 transition-colors ${
+                      missing ? 'border-[var(--amber)]/50' : ''
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                        <span className="font-mono font-bold text-[var(--accent)] tabular-nums">
+                          Câu {q.number}
+                        </span>
+                        <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
+                        <span className="text-[var(--text-muted)]">
+                          {q.type === 'mcq'
+                            ? 'Trắc nghiệm'
+                            : q.type === 'true_false'
+                              ? 'Đúng/Sai'
+                              : 'Trả lời ngắn'}
+                        </span>
+                        {q.detectedBy ? (
+                          <>
+                            <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
+                            <span className="text-[var(--success)] font-medium">
+                              Đáp án: {DETECT_LABEL[q.detectedBy] || 'Tự động'}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
+                            <span className="text-[var(--amber)] font-semibold">Chưa chọn đáp án</span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setEditingQuestionId(isEditing ? null : q.id)}
+                          className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors whitespace-nowrap"
+                        >
+                          {isEditing ? 'Xong' : 'Sửa nội dung'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteQuestion(q.id)}
+                          aria-label={`Xóa câu ${q.number}`}
+                          className="p-1 text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Question prompt */}
+                    {isEditing ? (
+                      <textarea
+                        value={q.prompt}
+                        onChange={(e) => updateQuestion(q.id, { prompt: e.target.value })}
+                        placeholder="Nhập nội dung câu hỏi..."
+                        rows={2}
+                        className="jf-input mt-3 w-full p-2.5 text-sm bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)]"
+                      />
+                    ) : (
+                      <p className="mt-2.5 text-[15px] text-[var(--text-primary)] leading-relaxed whitespace-pre-line">
+                        {q.prompt || <span className="text-[var(--text-muted)] italic">(Chưa có nội dung câu hỏi)</span>}
+                      </p>
+                    )}
+
+                    {q.image ? (
+                      <img
+                        src={q.image}
+                        alt={`Hình minh họa câu ${q.number}`}
+                        referrerPolicy="no-referrer"
+                        className="mt-3 max-h-56 rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white"
+                      />
+                    ) : null}
+
+                    {/* Answer editor per question type */}
+                    {q.type === 'mcq' ? (
+                      <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {q.options.map((opt) => {
+                          const isCorrect = q.correctOption === opt.label;
+                          return (
+                            <div
+                              key={opt.label}
+                              className={`flex items-start gap-2.5 px-3 py-2 rounded-[10px] border text-sm transition-colors ${
+                                isCorrect
+                                  ? 'bg-[var(--success-soft)] border-[var(--success)]/45 text-[var(--text-primary)]'
+                                  : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleOptionCorrectToggle(q.id, opt.label)}
+                                title={`Chọn ${opt.label} là đáp án đúng`}
+                                className={`mt-0.5 w-6 h-6 rounded-full text-xs font-mono font-bold flex items-center justify-center shrink-0 transition-colors ${
+                                  isCorrect
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--success-soft)] hover:text-[var(--success)]'
+                                }`}
+                              >
+                                {isCorrect ? <Check className="w-3.5 h-3.5" /> : opt.label}
+                              </button>
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  value={opt.text}
+                                  onChange={(e) =>
+                                    handleOptionTextChange(q.id, opt.label, e.target.value)
+                                  }
+                                  placeholder={`Nội dung đáp án ${opt.label}`}
+                                  className="flex-1 min-w-0 bg-transparent border-b border-[var(--border-hairline)] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none text-sm"
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOptionCorrectToggle(q.id, opt.label)}
+                                  className="flex-1 text-left leading-snug"
+                                >
+                                  <span className="font-semibold mr-1">{opt.label}.</span>
+                                  {opt.text}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+
+                    {q.type === 'true_false' ? (
+                      <div className="mt-3.5 divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] rounded-[10px] overflow-hidden">
+                        {q.tfItems.map((item) => (
+                          <div
+                            key={item.label}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 bg-[var(--bg-surface)] text-sm"
+                          >
+                            <div className="flex-1 min-w-0">
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  value={item.text}
+                                  onChange={(e) =>
+                                    handleTfTextChange(q.id, item.label, e.target.value)
+                                  }
+                                  placeholder={`Mệnh đề ${item.label})`}
+                                  className="jf-input w-full bg-[var(--bg-subtle)] px-2 py-1 text-sm"
+                                />
+                              ) : (
+                                <p className="text-[var(--text-secondary)]">
+                                  <span className="font-mono font-bold text-[var(--text-primary)] mr-1.5">{item.label})</span>
+                                  {item.text}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleTfCorrectChange(q.id, item.label, true)}
+                                className={`px-2.5 py-1 text-xs font-semibold rounded-[7px] transition-colors ${
+                                  item.correct === true
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                }`}
+                              >
+                                Đúng
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleTfCorrectChange(q.id, item.label, false)}
+                                className={`px-2.5 py-1 text-xs font-semibold rounded-[7px] transition-colors ${
+                                  item.correct === false
+                                    ? 'bg-red-600 text-white'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                }`}
+                              >
+                                Sai
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {q.type === 'short_answer' ? (
+                      <div className="mt-3.5 flex flex-wrap items-center gap-3">
+                        <label className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">
+                          Đáp án đúng:
+                        </label>
+                        <input
+                          type="text"
+                          value={q.shortAnswer || ''}
+                          onChange={(e) =>
+                            updateQuestion(q.id, { shortAnswer: e.target.value })
+                          }
+                          placeholder="Ví dụ: 84 hoặc 3.5"
+                          className="jf-input w-48 h-9 px-3 text-sm font-mono bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)]"
+                        />
+                        <span className="text-xs text-[var(--text-muted)]">
+                          Nhiều đáp án ngăn cách bằng dấu ;
+                        </span>
+                      </div>
+                    ) : null}
+
+                    {/* Explanation field */}
+                    {isEditing ? (
+                      <textarea
+                        value={q.explanation || ''}
+                        onChange={(e) => updateQuestion(q.id, { explanation: e.target.value })}
+                        placeholder="Lời giải chi tiết (tùy chọn)..."
+                        rows={2}
+                        className="jf-input mt-3 w-full p-2.5 text-xs bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)]"
+                      />
+                    ) : q.explanation ? (
+                      <p className="mt-3 pt-2.5 border-t border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">
+                        <span className="font-semibold text-[var(--text-primary)]">Lời giải: </span>
+                        {q.explanation}
+                      </p>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}

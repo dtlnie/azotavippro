@@ -1,0 +1,6 @@
+{
+  "name": "AzotaVipPro — Thi Trắc Nghiệm & Quản Trị Đề",
+  "description": "Nền tảng tạo và thi trắc nghiệm mượt mà 120fps kiểu Azota với phân quyền Admin/Học sinh rõ ràng, tải file Word (.docx), dán văn bản và hòm thư góp ý.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

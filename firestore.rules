@@ -1,0 +1,206 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'baolamhh66@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidAdminUser(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'note', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'note', 'createdBy', 'createdAt']) &&
+        data.uid is string && data.uid == adminUid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.note is string && data.note.size() <= 160 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidExam(data, examId) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'sourceName', 'sourceType', 'isPublished',
+          'questionCount', 'durationMinutes', 'shuffleQuestions', 'shuffleOptions',
+          'allowInstantCheck', 'totalPoints', 'questions', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'sourceName', 'sourceType', 'isPublished',
+          'questionCount', 'durationMinutes', 'shuffleQuestions', 'shuffleOptions',
+          'allowInstantCheck', 'totalPoints', 'questions', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == examId && isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.sourceName is string && data.sourceName.size() <= 200 &&
+        data.sourceType is string && data.sourceType in ['docx', 'text', 'sample'] &&
+        data.isPublished is bool &&
+        data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 300 &&
+        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 300 &&
+        data.shuffleQuestions is bool &&
+        data.shuffleOptions is bool &&
+        data.allowInstantCheck is bool &&
+        (data.totalPoints is int || data.totalPoints is float) && data.totalPoints >= 1 && data.totalPoints <= 100 &&
+        data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 300 &&
+        data.questions[0] is map &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttempt(data, attemptId) {
+      return data.keys().hasAll([
+          'id', 'examId', 'examTitle', 'studentName', 'studentClass', 'mode',
+          'score', 'maxScore', 'correctCount', 'partialCount', 'wrongCount',
+          'unansweredCount', 'totalQuestions', 'durationSeconds', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'examId', 'examTitle', 'studentName', 'studentClass', 'mode',
+          'score', 'maxScore', 'correctCount', 'partialCount', 'wrongCount',
+          'unansweredCount', 'totalQuestions', 'durationSeconds', 'createdAt'
+        ]) &&
+        data.id is string && data.id == attemptId && isValidId(data.id) &&
+        data.examId is string && isValidId(data.examId) &&
+        data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 200 &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+        data.studentClass is string && data.studentClass.size() <= 40 &&
+        data.mode is string && data.mode in ['exam', 'practice'] &&
+        (data.score is int || data.score is float) && data.score >= 0 && data.score <= 100 &&
+        (data.maxScore is int || data.maxScore is float) && data.maxScore >= 1 && data.maxScore <= 100 &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 300 &&
+        data.partialCount is int && data.partialCount >= 0 && data.partialCount <= 300 &&
+        data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 300 &&
+        data.unansweredCount is int && data.unansweredCount >= 0 && data.unansweredCount <= 300 &&
+        data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 300 &&
+        data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 21600 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFeedback(data, feedbackId) {
+      return data.keys().hasAll([
+          'id', 'studentName', 'studentClass', 'examId', 'examTitle',
+          'attemptScore', 'category', 'message', 'status', 'adminReply',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'studentName', 'studentClass', 'examId', 'examTitle',
+          'attemptScore', 'category', 'message', 'status', 'adminReply',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == feedbackId && isValidId(data.id) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+        data.studentClass is string && data.studentClass.size() <= 40 &&
+        data.examId is string && data.examId.size() <= 128 &&
+        data.examTitle is string && data.examTitle.size() <= 200 &&
+        (data.attemptScore is int || data.attemptScore is float) && data.attemptScore >= 0 && data.attemptScore <= 100 &&
+        data.category is string && data.category in ['suggestion', 'wrong_answer', 'typo', 'other'] &&
+        data.message is string && data.message.size() >= 3 && data.message.size() <= 1500 &&
+        data.status is string && data.status in ['unread', 'read', 'resolved'] &&
+        data.adminReply is string && data.adminReply.size() <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 1. Admins collection (only admins may inspect or mutate)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminUid));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isValidAdminUser(incoming(), adminUid) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // 2. Exams collection (published exams readable by all students; all writes strictly admin-only)
+    match /exams/{examId} {
+      allow get: if isValidId(examId) && (existing().isPublished == true || isAdmin());
+      allow list: if resource.data.isPublished == true || isAdmin();
+      allow create: if isValidId(examId) && isValidExam(incoming(), examId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(examId) && isValidExam(incoming(), examId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'sourceName', 'sourceType', 'isPublished',
+          'questionCount', 'durationMinutes', 'shuffleQuestions', 'shuffleOptions',
+          'allowInstantCheck', 'totalPoints', 'questions', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isValidId(examId) && isAdmin();
+    }
+
+    // 3. Attempts collection (students submit once after exam; only admin can read/manage all results)
+    match /attempts/{attemptId} {
+      allow get: if isValidId(attemptId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(attemptId) &&
+        isValidAttempt(incoming(), attemptId) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/exams/$(incoming().examId)) &&
+        (get(/databases/$(database)/documents/exams/$(incoming().examId)).data.isPublished == true || isAdmin());
+      allow update: if false;
+      allow delete: if isValidId(attemptId) && isAdmin();
+    }
+
+    // 4. Post-exam feedback letters (students create unread letters; only admin can read/reply/delete)
+    match /feedbacks/{feedbackId} {
+      allow get: if isValidId(feedbackId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(feedbackId) &&
+        isValidFeedback(incoming(), feedbackId) &&
+        incoming().status == 'unread' &&
+        incoming().adminReply == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(feedbackId) &&
+        isValidFeedback(incoming(), feedbackId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().studentName == existing().studentName &&
+        incoming().studentClass == existing().studentClass &&
+        incoming().examId == existing().examId &&
+        incoming().examTitle == existing().examTitle &&
+        incoming().attemptScore == existing().attemptScore &&
+        incoming().category == existing().category &&
+        incoming().message == existing().message &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isValidId(feedbackId) && isAdmin();
+    }
+  }
+}
