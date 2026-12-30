@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -20,9 +22,11 @@ import { TopBar } from './components/TopBar';
 import { createInitialSampleExams } from './data/sampleExams';
 import {
   auth,
+  getReadableAuthError,
   getReadableFirestoreError,
   googleProvider,
   testConnection,
+  type AuthErrorDetail,
 } from './firebase';
 import type {
   AdminUserRecord,
@@ -120,7 +124,7 @@ export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
-  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const [adminLoginError, setAdminLoginError] = useState<AuthErrorDetail | null>(null);
   const [unauthorizedUser, setUnauthorizedUser] = useState<User | null>(null);
 
   // Student identity (required for non-admin visitors)
@@ -184,9 +188,21 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Startup connection validation
+  // Startup connection validation & complete redirect sign-in if returning from Google
   useEffect(() => {
     void testConnection();
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          setAdminLoginError(null);
+        }
+      })
+      .catch((err) => {
+        const detail = getReadableAuthError(err);
+        if (detail) {
+          setAdminLoginError(detail);
+        }
+      });
   }, []);
 
   // Auth readiness & RBAC verification
@@ -306,7 +322,10 @@ export default function App() {
       if (!ok) {
         setIsAdmin(false);
         setUnauthorizedUser(cred.user);
-        setAdminLoginError('Tài khoản Google này không có quyền Quản trị.');
+        setAdminLoginError({
+          code: 'auth/not-admin',
+          message: 'Tài khoản Google này không có quyền Quản trị.',
+        });
       } else {
         setIsAdmin(true);
         setUnauthorizedUser(null);
@@ -315,14 +334,28 @@ export default function App() {
         setView('library');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
-        setAdminLoginError('Không thể đăng nhập Google. Vui lòng thử lại.');
+      const detail = getReadableAuthError(err);
+      if (detail) {
+        setAdminLoginError(detail);
       }
     } finally {
       setAuthLoading(false);
     }
   }, [navigateToPath]);
+
+  const handleAdminSignInRedirect = useCallback(async () => {
+    setAdminLoginError(null);
+    setAuthLoading(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const detail = getReadableAuthError(err);
+      if (detail) {
+        setAdminLoginError(detail);
+      }
+      setAuthLoading(false);
+    }
+  }, []);
 
   const handleAdminSignOut = useCallback(async () => {
     await signOut(auth);
@@ -756,6 +789,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onAdminSignIn={() => void handleAdminSignIn()}
+        onAdminSignInRedirect={() => void handleAdminSignInRedirect()}
         onBackToStudent={() => {
           setAdminLoginError(null);
           navigateToPath('/');

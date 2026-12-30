@@ -19,6 +19,7 @@ export interface ExamQuestion {
   type: QuestionType;
   prompt: string;
   image?: string;
+  images?: string[];
   options: ExamOption[];
   correctOption: string | null;
   tfItems: TrueFalseItem[];

@@ -91,3 +91,74 @@ export function getReadableFirestoreError(error: unknown): string {
   }
   return 'Có lỗi xảy ra khi đồng bộ dữ liệu. Vui lòng thử lại.';
 }
+
+export interface AuthErrorDetail {
+  code: string;
+  message: string;
+  unauthorizedDomain?: string;
+  canTryRedirect?: boolean;
+}
+
+export function getReadableAuthError(error: unknown): AuthErrorDetail | null {
+  const errObj = error as { code?: string; message?: string } | null;
+  const code = errObj?.code || '';
+  const msg = errObj?.message || String(error || '');
+
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    msg.includes('popup-closed-by-user') ||
+    msg.includes('cancelled-popup-request')
+  ) {
+    return null;
+  }
+
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+    return {
+      code: 'auth/unauthorized-domain',
+      unauthorizedDomain: host,
+      message: `Tên miền "${host}" chưa được thêm vào Authorized domains trong Firebase Console → Authentication → Settings.`,
+    };
+  }
+
+  if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
+    return {
+      code: 'auth/operation-not-allowed',
+      message:
+        'Chưa bật đăng nhập Google trong Firebase Console → Authentication → Sign-in method → Google.',
+    };
+  }
+
+  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+    return {
+      code: 'auth/popup-blocked',
+      canTryRedirect: true,
+      message:
+        'Trình duyệt đã chặn cửa sổ đăng nhập Google (popup). Hãy cho phép popup hoặc bấm nút chuyển hướng bên dưới.',
+    };
+  }
+
+  if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+    return {
+      code: 'auth/network-request-failed',
+      message: 'Lỗi kết nối mạng khi xác thực Google. Vui lòng kiểm tra Internet rồi thử lại.',
+    };
+  }
+
+  if (code === 'auth/web-storage-unsupported' || code === 'auth/third-party-cookie-blocked') {
+    return {
+      code: code || 'auth/storage-blocked',
+      message:
+        'Trình duyệt đang chặn cookie bên thứ ba hoặc bộ nhớ web (thường gặp trong khung xem trước hoặc chế độ ẩn danh). Hãy mở web ở tab mới.',
+    };
+  }
+
+  return {
+    code: code || 'auth/unknown',
+    canTryRedirect: true,
+    message: `Không thể đăng nhập Google (${code || 'lỗi không xác định'}). Vui lòng thử lại hoặc kiểm tra cấu hình Firebase Authentication.`,
+  };
+}
+

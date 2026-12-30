@@ -9,6 +9,7 @@ import type {
   QuestionType,
   TrueFalseItem,
 } from '../types/exam';
+import { compressDataUrlImage } from './imageCompress';
 
 interface StyledRun {
   text: string;
@@ -33,7 +34,11 @@ function makeId(prefix = 'q'): string {
 }
 
 function normalizeWhitespace(s: string): string {
-  return s.replace(/\u00A0/g, ' ').replace(/\r/g, '').trim();
+  return s
+    .replace(/[\u200B\u200C\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\r/g, '')
+    .trim();
 }
 
 function normalizeShortAnswer(s: string): string {
@@ -63,11 +68,40 @@ function isRedOrAccentHex(colorHex: string | null | undefined): boolean {
   return isRed || isGreen || isBlueKey || isOrange;
 }
 
+const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+function getAttrAnyNs(el: Element, localName: string): string | null {
+  return (
+    el.getAttributeNS(REL_NS, localName) ||
+    el.getAttribute(`r:${localName}`) ||
+    el.getAttribute(`o:${localName}`) ||
+    el.getAttribute(localName)
+  );
+}
+
+function normalizeZipTargetPath(target: string): string {
+  const cleaned = target.replace(/\\/g, '/').trim();
+  if (cleaned.startsWith('/')) return cleaned.slice(1);
+  const raw = cleaned.startsWith('word/') ? cleaned : `word/${cleaned}`;
+  const parts: string[] = [];
+  for (const seg of raw.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  return parts.join('/');
+}
+
 /**
- * Extract paragraphs with rich formatting flags (underline, bold, red/accent color, highlight, inline images)
- * directly from Word's OOXML (word/document.xml).
+ * Extract paragraphs with rich formatting flags (underline, bold, red/accent color, highlight, inline & VML images)
+ * directly from Word's OOXML (word/document.xml) in exact document order.
  */
-async function extractDocxParagraphs(arrayBuffer: ArrayBuffer): Promise<ParsedParagraph[]> {
+async function extractDocxParagraphs(
+  arrayBuffer: ArrayBuffer
+): Promise<{ paragraphs: ParsedParagraph[]; imageCount: number; skippedVectorCount: number }> {
   const zip = await JSZip.loadAsync(arrayBuffer);
   const docXmlFile = zip.file('word/document.xml');
   if (!docXmlFile) {
@@ -78,8 +112,8 @@ async function extractDocxParagraphs(arrayBuffer: ArrayBuffer): Promise<ParsedPa
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(docXml, 'application/xml');
 
-  // Parse image relationships (rId -> target path -> dataURL)
-  const relMap: Record<string, string> = {};
+  // Parse image relationships (rId -> target path -> compressed dataURL)
+  const relPathMap: Record<string, string> = {};
   const relsFile = zip.file('word/_rels/document.xml.rels');
   if (relsFile) {
     const relsXml = await relsFile.async('text');
@@ -89,36 +123,59 @@ async function extractDocxParagraphs(arrayBuffer: ArrayBuffer): Promise<ParsedPa
       const id = rel.getAttribute('Id');
       const target = rel.getAttribute('Target');
       const type = rel.getAttribute('Type') || '';
-      if (id && target && type.includes('image')) {
-        const normalizedPath = target.startsWith('/')
-          ? target.slice(1)
-          : target.startsWith('word/')
-            ? target
-            : `word/${target}`;
-        const mediaFile = zip.file(normalizedPath);
-        if (mediaFile) {
-          const ext = normalizedPath.split('.').pop()?.toLowerCase() || 'png';
-          const mime =
-            ext === 'jpg' || ext === 'jpeg'
-              ? 'image/jpeg'
-              : ext === 'gif'
-                ? 'image/gif'
-                : ext === 'webp'
-                  ? 'image/webp'
-                  : ext === 'svg'
-                    ? 'image/svg+xml'
-                    : 'image/png';
-          // Cap embedded image inclusion at ~400KB to keep localStorage responsive
-          const base64 = await mediaFile.async('base64');
-          if (base64.length < 550000) {
-            relMap[id] = `data:${mime};base64,${base64}`;
-          }
-        }
+      const targetMode = rel.getAttribute('TargetMode') || '';
+      if (id && target && type.toLowerCase().includes('image') && targetMode !== 'External') {
+        relPathMap[id] = normalizeZipTargetPath(target);
       }
     }
   }
 
+  // Lazy load & compress only images that are actually referenced in document.xml
+  const relMap: Record<string, string> = {};
+  let skippedVectorCount = 0;
+  const totalUniqueRefs = Object.keys(relPathMap).length;
+  const targetMaxWidth = totalUniqueRefs > 12 ? 680 : totalUniqueRefs > 6 ? 780 : 900;
+  const targetQuality = totalUniqueRefs > 12 ? 0.66 : totalUniqueRefs > 6 ? 0.72 : 0.78;
+
+  const resolveImage = async (rId: string): Promise<string | null> => {
+    if (relMap[rId]) return relMap[rId];
+    const normalizedPath = relPathMap[rId];
+    if (!normalizedPath) return null;
+
+    const ext = normalizedPath.split('.').pop()?.toLowerCase() || 'png';
+    if (ext === 'wmf' || ext === 'emf') {
+      skippedVectorCount++;
+      return null;
+    }
+
+    const mediaFile = zip.file(normalizedPath);
+    if (!mediaFile) return null;
+
+    const mime =
+      ext === 'jpg' || ext === 'jpeg'
+        ? 'image/jpeg'
+        : ext === 'gif'
+          ? 'image/gif'
+          : ext === 'webp'
+            ? 'image/webp'
+            : ext === 'svg'
+              ? 'image/svg+xml'
+              : 'image/png';
+
+    const base64 = await mediaFile.async('base64');
+    // Guard against absurd raw binaries (>5MB) crashing canvas
+    if (base64.length > 6_800_000) return null;
+    const rawDataUrl = `data:${mime};base64,${base64}`;
+    const compressed =
+      mime === 'image/svg+xml' || mime === 'image/gif'
+        ? rawDataUrl
+        : await compressDataUrlImage(rawDataUrl, targetMaxWidth, targetQuality);
+    relMap[rId] = compressed;
+    return compressed;
+  };
+
   const paragraphs: ParsedParagraph[] = [];
+  let imageCount = 0;
 
   const extractRunProps = (rNode: Element): Omit<StyledRun, 'text'> => {
     const rPr = Array.from(rNode.children).find((el) => el.localName === 'rPr');
@@ -149,137 +206,192 @@ async function extractDocxParagraphs(arrayBuffer: ArrayBuffer): Promise<ParsedPa
     const shdNode = children.find((el) => el.localName === 'shd');
     const shdFill = shdNode?.getAttribute('w:fill') ?? shdNode?.getAttribute('fill');
     const hasShd = Boolean(
-      shdFill && shdFill.toUpperCase() !== 'AUTO' && shdFill.toUpperCase() !== 'FFFFFF' && shdFill.toUpperCase() !== 'NONE'
+      shdFill &&
+        shdFill.toUpperCase() !== 'AUTO' &&
+        shdFill.toUpperCase() !== 'FFFFFF' &&
+        shdFill.toUpperCase() !== 'NONE'
     );
     const highlighted = Boolean((hlVal && hlVal !== 'none') || hasShd);
 
     return { bold, underline, isRedOrAccent, highlighted };
   };
 
-  const walkParagraph = (pNode: Element) => {
-    const runs: StyledRun[] = [];
-    const images: string[] = [];
+  const extractImagesFromElement = async (node: Element): Promise<string[]> => {
+    const found: string[] = [];
+    const seenIds = new Set<string>();
 
-    const runNodes = Array.from(pNode.getElementsByTagNameNS('*', 'r'));
-    for (const rNode of runNodes) {
-      // Only handle runs belonging to this paragraph directly (not nested textboxes duplicated)
-      const parentP = rNode.closest('p, w\\:p');
-      if (parentP && parentP !== pNode) continue;
+    const walkForImages = async (el: Element) => {
+      // Skip mc:Fallback to prevent extracting the same drawing twice
+      if (el.localName === 'Fallback' || el.localName === 'txbxContent') return;
 
-      const props = extractRunProps(rNode);
-
-      // Extract embedded images via blip / imagedata
-      const blips = Array.from(rNode.getElementsByTagNameNS('*', 'blip'));
-      for (const blip of blips) {
-        const embed = blip.getAttribute('r:embed') || blip.getAttribute('embed');
-        if (embed && relMap[embed]) {
-          images.push(relMap[embed]);
+      if (el.localName === 'blip') {
+        const rId = getAttrAnyNs(el, 'embed') || getAttrAnyNs(el, 'link');
+        if (rId && !seenIds.has(rId)) {
+          seenIds.add(rId);
+          const dataUrl = await resolveImage(rId);
+          if (dataUrl) found.push(dataUrl);
         }
+        return;
       }
 
-      const textParts: string[] = [];
-      for (const child of Array.from(rNode.children)) {
-        if (child.localName === 't') {
-          textParts.push(child.textContent || '');
-        } else if (child.localName === 'tab') {
-          textParts.push('    ');
-        } else if (child.localName === 'br' || child.localName === 'cr') {
-          textParts.push('\n');
+      if (el.localName === 'imagedata') {
+        const rId = getAttrAnyNs(el, 'id') || getAttrAnyNs(el, 'relid');
+        if (rId && !seenIds.has(rId)) {
+          seenIds.add(rId);
+          const dataUrl = await resolveImage(rId);
+          if (dataUrl) found.push(dataUrl);
         }
+        return;
       }
 
-      const text = textParts.join('');
-      if (text) {
-        runs.push({ text, ...props });
+      for (const child of Array.from(el.children)) {
+        await walkForImages(child);
       }
-    }
+    };
 
-    const fullText = runs.map((r) => r.text).join('');
-    if (fullText.includes('\n')) {
-      // Split soft line breaks inside a paragraph while preserving run styles
-      const lines = fullText.split('\n');
-      let cursor = 0;
-      lines.forEach((line, idx) => {
-        const lineStart = cursor;
-        const lineEnd = cursor + line.length;
-        const lineRuns: StyledRun[] = [];
-        let runCursor = 0;
-        for (const r of runs) {
-          const rStart = runCursor;
-          const rEnd = runCursor + r.text.length;
-          if (rEnd > lineStart && rStart < lineEnd) {
-            const sliceStart = Math.max(0, lineStart - rStart);
-            const sliceEnd = Math.min(r.text.length, lineEnd - rStart);
-            const sliced = r.text.slice(sliceStart, sliceEnd);
-            if (sliced) {
-              lineRuns.push({ ...r, text: sliced });
+    await walkForImages(node);
+    return found;
+  };
+
+  const walkParagraph = async (pNode: Element) => {
+    // Build segments split on soft line breaks (<w:br/>, <w:cr/>) in exact document order
+    const segments: Array<{ runs: StyledRun[]; images: string[] }> = [{ runs: [], images: [] }];
+    const currentSeg = () => segments[segments.length - 1];
+
+    const appendText = (text: string, props: Omit<StyledRun, 'text'>) => {
+      if (!text) return;
+      currentSeg().runs.push({ text, ...props });
+    };
+
+    const walkInlineNode = async (el: Element) => {
+      const name = el.localName;
+      // Ignore fallback/deleted/comment XML branches
+      if (name === 'Fallback' || name === 'del' || name === 'proofErr' || name === 'pPr') return;
+
+      if (name === 'r') {
+        const props = extractRunProps(el);
+        for (const child of Array.from(el.children)) {
+          const cName = child.localName;
+          if (cName === 't') {
+            appendText(child.textContent || '', props);
+          } else if (cName === 'tab') {
+            appendText('    ', props);
+          } else if (cName === 'br' || cName === 'cr') {
+            segments.push({ runs: [], images: [] });
+          } else if (cName === 'drawing' || cName === 'pict' || cName === 'object' || cName === 'AlternateContent') {
+            const imgs = await extractImagesFromElement(child);
+            if (imgs.length > 0) {
+              currentSeg().images.push(...imgs);
+              imageCount += imgs.length;
             }
           }
-          runCursor = rEnd;
         }
+        return;
+      }
+
+      if (name === 'hyperlink' || name === 'ins' || name === 'smartTag' || name === 'sdt' || name === 'sdtContent' || name === 'Choice') {
+        for (const child of Array.from(el.children)) {
+          await walkInlineNode(child);
+        }
+        return;
+      }
+
+      if (name === 'AlternateContent') {
+        const choice = Array.from(el.children).find((c) => c.localName === 'Choice');
+        if (choice) {
+          await walkInlineNode(choice);
+        } else {
+          for (const child of Array.from(el.children)) {
+            if (child.localName === 'Fallback') {
+              for (const fc of Array.from(child.children)) {
+                await walkInlineNode(fc);
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      if (name === 'drawing' || name === 'pict' || name === 'object') {
+        const imgs = await extractImagesFromElement(el);
+        if (imgs.length > 0) {
+          currentSeg().images.push(...imgs);
+          imageCount += imgs.length;
+        }
+      }
+    };
+
+    for (const child of Array.from(pNode.children)) {
+      await walkInlineNode(child);
+    }
+
+    for (const seg of segments) {
+      const fullText = seg.runs.map((r) => r.text).join('');
+      if (fullText.trim() || seg.images.length > 0) {
         paragraphs.push({
-          text: line,
-          runs: lineRuns,
-          images: idx === 0 ? images : [],
+          text: fullText,
+          runs: seg.runs,
+          images: seg.images,
         });
-        cursor = lineEnd + 1;
-      });
-    } else if (fullText.trim() || images.length > 0) {
-      paragraphs.push({ text: fullText, runs, images });
+      }
     }
   };
 
-  // Walk body direct children (paragraphs and tables in document order)
+  // Walk body direct children (paragraphs and tables recursively in document order)
   const body = xmlDoc.getElementsByTagNameNS('*', 'body')[0];
   if (body) {
-    const walkContainer = (container: Element) => {
+    const walkContainer = async (container: Element) => {
       for (const child of Array.from(container.children)) {
         if (child.localName === 'p') {
-          walkParagraph(child);
+          await walkParagraph(child);
         } else if (child.localName === 'tbl') {
-          // Flatten table cells line by line so answer key tables and 2x2 option tables work seamlessly
           const rows = Array.from(child.children).filter((el) => el.localName === 'tr');
           for (const row of rows) {
             const cells = Array.from(row.children).filter((el) => el.localName === 'tc');
-            const cellParagraphs: string[] = [];
-            let hasAnswerKeyRow = false;
 
-            // Check if this looks like a compact answer key table row
+            // Detect compact answer key table rows (no images inside)
             const rawCells = cells.map((tc) => normalizeWhitespace(tc.textContent || ''));
-            if (
+            const hasDrawingInRow =
+              row.getElementsByTagNameNS('*', 'blip').length > 0 ||
+              row.getElementsByTagNameNS('*', 'imagedata').length > 0;
+            const hasAnswerKeyRow =
+              !hasDrawingInRow &&
               rawCells.length >= 2 &&
               rawCells.every((c) => c.length <= 16) &&
-              rawCells.some((c) => /^\d{1,3}[\.\)\-\s:]*[A-Da-d]?$/.test(c))
-            ) {
-              hasAnswerKeyRow = true;
-            }
+              rawCells.some((c) => /^\d{1,3}[\.\)\-\s:]*[A-Da-d]?$/.test(c));
 
             if (hasAnswerKeyRow) {
               const joined = rawCells.filter(Boolean).join('  ');
               if (joined) {
                 paragraphs.push({
                   text: joined,
-                  runs: [{ text: joined, bold: false, underline: false, isRedOrAccent: false, highlighted: false }],
+                  runs: [
+                    {
+                      text: joined,
+                      bold: false,
+                      underline: false,
+                      isRedOrAccent: false,
+                      highlighted: false,
+                    },
+                  ],
                   images: [],
                 });
               }
             } else {
               for (const tc of cells) {
-                const tcParas = Array.from(tc.children).filter((el) => el.localName === 'p');
-                for (const tp of tcParas) {
-                  walkParagraph(tp);
-                }
-                cellParagraphs.push(normalizeWhitespace(tc.textContent || ''));
+                await walkContainer(tc);
               }
             }
           }
+        } else if (child.localName === 'sdt' || child.localName === 'sdtContent') {
+          await walkContainer(child);
         }
       }
     };
-    walkContainer(body);
+    await walkContainer(body);
   }
 
-  return paragraphs;
+  return { paragraphs, imageCount, skippedVectorCount };
 }
 
 /**
@@ -487,6 +599,49 @@ function splitInlineMcqOptions(line: string): Array<{
   });
 }
 
+function appendImagesToQuestion(q: ExamQuestion, newImages: string[]) {
+  if (newImages.length === 0) return;
+  const list = q.images ? [...q.images] : q.image ? [q.image] : [];
+  for (const img of newImages) {
+    if (!img) continue;
+    if (!list.includes(img) && list.length < 6) {
+      list.push(img);
+    }
+  }
+  if (list.length > 0) {
+    q.images = list;
+    q.image = list[0];
+  }
+}
+
+/**
+ * Strip K12Online metadata tags like [SAQ], [TFQ], [MCQ], [NB], [TH], [VD], [VDC] from start of prompt.
+ */
+function stripK12Tags(promptText: string): {
+  cleanPrompt: string;
+  forcedType: QuestionType | null;
+} {
+  let text = promptText.trim();
+  let forcedType: QuestionType | null = null;
+  const tagLoopRegex = /^\[([A-Za-zÀ-ỹ0-9_/\s]{1,12})\]\s*/;
+
+  for (let i = 0; i < 4; i++) {
+    const match = text.match(tagLoopRegex);
+    if (!match) break;
+    const tag = match[1].trim().toUpperCase();
+    if (tag === 'SAQ' || tag === 'TLN' || tag === 'SHORT') {
+      forcedType = 'short_answer';
+    } else if (tag === 'TFQ' || tag === 'DS' || tag === 'ĐS') {
+      forcedType = 'true_false';
+    } else if (tag === 'MCQ' || tag === 'TN') {
+      forcedType = 'mcq';
+    }
+    text = text.slice(match[0].length).trim();
+  }
+
+  return { cleanPrompt: text, forcedType };
+}
+
 function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: string[]): ParseResult {
   const rawLines = paragraphs.map((p) => p.text);
   const { bodyLines, answerMap, foundAnswerBlock } = extractAnswerKeyBlock(rawLines);
@@ -499,18 +654,22 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
     formatNotes.add('Đã nhận diện bảng đáp án cuối đề');
   }
 
-  const sectionHeaderRegex = /^(?:PHẦN|PART)\s+([IVX\d]+)[\.\:\s\-]*(.*)$/i;
-  const questionStartRegex = /^(?:Câu|Bài|Question|Q)\s*(\d{1,3})\s*[\.\:\)\-]?\s*(.*)$/i;
+  const sectionHeaderRegex = /^(?:\*{0,2})\s*(?:PHẦN|PART)\s+([IVX\d]+)[\.\:\s\-]*(.*)$/i;
+  const questionStartRegex =
+    /^(?:\*{0,2})\s*(?:Câu|Bài|Question|Q)\s*(\d{1,3})\s*(?:\([^)]{1,24}\))?\s*[\.\:\)\-]?\s*(.*)$/i;
   const numericStartRegex = /^(\d{1,3})\s*[\.\)]\s+(.+)$/;
   const tfStartRegex = /^(\*)?([a-d])\)\s*(.+)$/;
-  const explanationStartRegex = /^(?:Lời\s*giải|Giải\s*thích|Hướng\s*dẫn(?:\s*giải)?|HDG?|Explanation)\s*[\:\.\-]\s*(.*)$/i;
-  const inlineAnswerRegex = /^(?:Đáp\s*án|Chọn|Answer|Key|ĐA)\s*[\:\-\.]?\s*(.+)$/i;
+  const explanationStartRegex =
+    /^(?:Lời\s*giải|Giải\s*thích|Hướng\s*dẫn(?:\s*giải)?|HDG?|Explanation)\s*[\:\.\-]\s*(.*)$/i;
+  const inlineAnswerRegex =
+    /^(?:Đáp\s*án|Đáp\s*số|Trả\s*lời|Kết\s*quả|Chọn|Answer|Key|ĐA)\s*[\:\-\.]?\s*(.+)$/i;
 
   let currentSection: string | undefined;
   let currentSectionType: QuestionType | null = null;
   let currentQ: ExamQuestion | null = null;
   let inExplanation = false;
   let lastTarget: 'prompt' | 'option' | 'tf' | 'explanation' = 'prompt';
+  let pendingImages: string[] = [];
 
   // Track which options had bold formatting inside each question (only treat bold as key when *some* not *all* options are bold)
   const boldOptionTracker: Record<string, Set<string>> = {};
@@ -564,8 +723,13 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       }
     }
 
+    // Sync singular image with first entry of images array
+    if (q.images && q.images.length > 0) {
+      q.image = q.images[0];
+    }
+
     // Only keep non-empty questions
-    if (q.prompt || q.options.length > 0 || q.tfItems.length > 0 || q.image) {
+    if (q.prompt || q.options.length > 0 || q.tfItems.length > 0 || (q.images && q.images.length > 0) || q.image) {
       questions.push(q);
     }
   };
@@ -583,8 +747,9 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         finalizeQuestion(currentQ);
         currentQ = null;
       }
-      currentSection = rawLine;
-      const lower = rawLine.toLowerCase();
+      pendingImages = [];
+      currentSection = rawLine.replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
+      const lower = currentSection.toLowerCase();
       if (lower.includes('đúng sai') || lower.includes('đúng/sai') || lower.includes('true/false')) {
         currentSectionType = 'true_false';
       } else if (lower.includes('trả lời ngắn') || lower.includes('điền') || lower.includes('short')) {
@@ -598,7 +763,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       continue;
     }
 
-    // 2. Check Question Start ("Câu 1:", "Bài 2.", "1. ...")
+    // 2. Check Question Start ("Câu 1:", "Câu 1: [SAQ]", "Bài 2.", "1. ...")
     const qMatch = rawLine.match(questionStartRegex);
     const nMatch = !qMatch && !currentQ?.prompt ? rawLine.match(numericStartRegex) : null;
     const isStrongNumericStart =
@@ -615,7 +780,12 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
     if (qMatch || nMatch || isStrongNumericStart) {
       const m = qMatch || rawLine.match(numericStartRegex)!;
       const num = parseInt(m[1], 10);
-      const rest = (m[2] || '').trim();
+      const rawRest = (m[2] || '').replace(/^\*{1,2}/, '').trim();
+      const { cleanPrompt: rest, forcedType } = stripK12Tags(rawRest);
+
+      if (forcedType === 'short_answer') {
+        formatNotes.add('Đã nhận diện thẻ [SAQ] câu trả lời ngắn kiểu K12Online');
+      }
 
       if (currentQ) {
         finalizeQuestion(currentQ);
@@ -627,9 +797,8 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         id,
         number: num || questions.length + 1,
         section: currentSection,
-        type: currentSectionType || 'mcq',
+        type: forcedType || currentSectionType || 'mcq',
         prompt: rest,
-        image: para.images[0],
         options: [],
         correctOption: null,
         tfItems: [],
@@ -637,11 +806,18 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         explanation: '',
         detectedBy: null,
       };
+      if (pendingImages.length > 0) {
+        appendImagesToQuestion(currentQ, pendingImages);
+        pendingImages = [];
+      }
+      if (hasImages) {
+        appendImagesToQuestion(currentQ, para.images);
+      }
       inExplanation = false;
       lastTarget = 'prompt';
 
       // Check if options are inline right on the question line
-      if (rest) {
+      if (rest && forcedType !== 'short_answer') {
         const inlineOpts = splitInlineMcqOptions(rest);
         if (inlineOpts.length >= 2) {
           currentQ.prompt = rest.slice(0, inlineOpts[0].startIdx).trim();
@@ -686,15 +862,28 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       continue;
     }
 
-    // Ignore document header lines before question 1 (title, school name, time...)
-    if (!currentQ) continue;
+    // If an image appears immediately after a section header before Câu 1, keep it for the next question
+    if (!currentQ) {
+      if (hasImages && currentSection) {
+        pendingImages.push(...para.images);
+      }
+      continue;
+    }
 
-    // Attach image to current question if paragraph is image-only
+    // Attach image-only paragraph to the proper owner (option vs question vs ignore inside explanation)
     if (hasImages && !rawLine) {
-      if (lastTarget === 'option' && currentQ.options.length > 0) {
-        currentQ.options[currentQ.options.length - 1].image = para.images[0];
-      } else if (!currentQ.image) {
-        currentQ.image = para.images[0];
+      if (lastTarget === 'option' && currentQ.options.length > 0 && currentQ.options.length < 4) {
+        const lastOpt = currentQ.options[currentQ.options.length - 1];
+        if (!lastOpt.image) {
+          lastOpt.image = para.images[0];
+          if (para.images.length > 1) {
+            appendImagesToQuestion(currentQ, para.images.slice(1));
+          }
+        } else {
+          appendImagesToQuestion(currentQ, para.images);
+        }
+      } else if (lastTarget !== 'explanation') {
+        appendImagesToQuestion(currentQ, para.images);
       }
       continue;
     }
@@ -708,7 +897,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       continue;
     }
 
-    // 4. Check Inline Answer Line ("Đáp án: B", "Chọn C", "Đáp án: 12.5")
+    // 4. Check Inline Answer Line ("Đáp án: B", "Chọn C", "Đáp án: -125", "Đáp án: 3,5")
     const ansMatch = rawLine.match(inlineAnswerRegex);
     if (ansMatch && rawLine.length <= 80 && !inExplanation) {
       const val = ansMatch[1].trim();
@@ -730,7 +919,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         currentQ.detectedBy = 'answer_key';
         formatNotes.add('Đã nhận diện dòng "Đáp án:"');
         continue;
-      } else if (currentQ.options.length === 0 && currentQ.tfItems.length === 0 && val.length <= 32) {
+      } else if (currentQ.options.length === 0 && currentQ.tfItems.length === 0 && val.length <= 40) {
         currentQ.type = 'short_answer';
         currentQ.shortAnswer = val;
         currentQ.detectedBy = 'answer_key';
@@ -769,6 +958,9 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       if (TF_LABELS.includes(label)) {
         currentQ.type = 'true_false';
         currentQ.tfItems.push({ label, text: content, correct });
+        if (hasImages) {
+          appendImagesToQuestion(currentQ, para.images);
+        }
         lastTarget = 'tf';
         continue;
       }
@@ -776,7 +968,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
 
     // 6. Check MCQ Options ("A. ...", "B. ...", "*C. ...")
     const opts = splitInlineMcqOptions(para.text);
-    if (opts.length > 0 && currentQ.tfItems.length === 0) {
+    if (opts.length > 0 && currentQ.tfItems.length === 0 && currentQ.type !== 'short_answer') {
       for (const opt of opts) {
         const existingIdx = currentQ.options.findIndex((o) => o.label === opt.label);
         const optionObj: ExamOption = {
@@ -814,6 +1006,9 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
           }
         }
       }
+      if (hasImages && opts.length > 1) {
+        appendImagesToQuestion(currentQ, para.images);
+      }
       lastTarget = 'option';
       continue;
     }
@@ -822,13 +1017,21 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
     if (lastTarget === 'option' && currentQ.options.length > 0) {
       const lastOpt = currentQ.options[currentQ.options.length - 1];
       lastOpt.text = `${lastOpt.text} ${rawLine}`.trim();
+      if (hasImages) {
+        if (!lastOpt.image) {
+          lastOpt.image = para.images[0];
+        } else {
+          appendImagesToQuestion(currentQ, para.images);
+        }
+      }
     } else if (lastTarget === 'tf' && currentQ.tfItems.length > 0) {
       const lastTf = currentQ.tfItems[currentQ.tfItems.length - 1];
       lastTf.text = `${lastTf.text} ${rawLine}`.trim();
+      if (hasImages) appendImagesToQuestion(currentQ, para.images);
     } else {
       currentQ.prompt = currentQ.prompt ? `${currentQ.prompt}\n${rawLine}` : rawLine;
-      if (hasImages && !currentQ.image) {
-        currentQ.image = para.images[0];
+      if (hasImages) {
+        appendImagesToQuestion(currentQ, para.images);
       }
     }
   }
@@ -887,8 +1090,17 @@ export function parsePlainTextToQuestions(text: string): ParseResult {
 export async function parseDocxToQuestions(file: File): Promise<ParseResult> {
   const arrayBuffer = await file.arrayBuffer();
   try {
-    const paragraphs = await extractDocxParagraphs(arrayBuffer);
-    const result = coreParseParagraphs(paragraphs, ['Đã đọc định dạng gốc từ file Word (.docx)']);
+    const { paragraphs, imageCount, skippedVectorCount } = await extractDocxParagraphs(arrayBuffer);
+    const hints = ['Đã đọc định dạng gốc từ file Word (.docx)'];
+    if (imageCount > 0) {
+      hints.push(`Đã trích xuất & tự động nén ${imageCount} ảnh minh họa`);
+    }
+    const result = coreParseParagraphs(paragraphs, hints);
+    if (skippedVectorCount > 0) {
+      result.warnings.unshift(
+        `Có ${skippedVectorCount} ảnh vector kiểu cũ (WMF/EMF - thường là công thức MathType) không hiển thị trực tiếp trên trình duyệt. Bạn có thể chuyển chúng sang PNG hoặc gõ lại bằng văn bản.`
+      );
+    }
     if (result.questions.length > 0) {
       return result;
     }
@@ -900,7 +1112,9 @@ export async function parseDocxToQuestions(file: File): Promise<ParseResult> {
     try {
       const raw = await mammoth.extractRawText({ arrayBuffer });
       const fallbackResult = parsePlainTextToQuestions(raw.value);
-      fallbackResult.warnings.unshift('Không đọc được màu/gạch chân XML, đã chuyển sang chế độ đọc văn bản thuần từ file Word.');
+      fallbackResult.warnings.unshift(
+        'Không đọc được màu/gạch chân XML, đã chuyển sang chế độ đọc văn bản thuần từ file Word.'
+      );
       return fallbackResult;
     } catch {
       throw new Error(

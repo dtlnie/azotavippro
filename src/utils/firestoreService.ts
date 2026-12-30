@@ -81,23 +81,54 @@ function sanitizeQuestionsForFirestore(questions: ExamQuestion[]): ExamQuestion[
       detectedBy: q.detectedBy ?? null,
     };
     if (q.section) clean.section = clampStr(q.section, 250);
-    if (q.image && typeof q.image === 'string') clean.image = q.image;
+    const rawImages =
+      Array.isArray(q.images) && q.images.length > 0
+        ? q.images.filter((im): im is string => typeof im === 'string' && im.length > 0).slice(0, 6)
+        : q.image && typeof q.image === 'string'
+          ? [q.image]
+          : [];
+    if (rawImages.length > 0) {
+      clean.image = rawImages[0];
+      if (rawImages.length > 1) {
+        clean.images = rawImages;
+      }
+    }
     return clean;
   });
 }
 
 async function compressQuestionImages(questions: ExamQuestion[]): Promise<ExamQuestion[]> {
+  let totalImages = 0;
+  for (const q of questions) {
+    if (Array.isArray(q.images) && q.images.length > 0) {
+      totalImages += q.images.length;
+    } else if (q.image) {
+      totalImages += 1;
+    }
+    totalImages += (q.options || []).filter((o) => o.image).length;
+  }
+  const maxW = totalImages > 15 ? 620 : totalImages > 8 ? 760 : 900;
+  const qual = totalImages > 15 ? 0.62 : totalImages > 8 ? 0.7 : 0.75;
+
   return Promise.all(
     questions.map(async (q) => {
       const next: ExamQuestion = { ...q };
-      if (q.image && q.image.startsWith('data:image/')) {
-        next.image = await compressDataUrlImage(q.image, 900, 0.75);
+      if (Array.isArray(q.images) && q.images.length > 0) {
+        const compressedList = await Promise.all(
+          q.images.map((im) =>
+            im.startsWith('data:image/') ? compressDataUrlImage(im, maxW, qual) : im
+          )
+        );
+        next.images = compressedList;
+        next.image = compressedList[0];
+      } else if (q.image && q.image.startsWith('data:image/')) {
+        next.image = await compressDataUrlImage(q.image, maxW, qual);
       }
       if (q.options?.some((o) => o.image && o.image.startsWith('data:image/'))) {
         next.options = await Promise.all(
           q.options.map(async (o) =>
             o.image && o.image.startsWith('data:image/')
-              ? { ...o, image: await compressDataUrlImage(o.image, 600, 0.72) }
+              ? { ...o, image: await compressDataUrlImage(o.image, Math.min(600, maxW), qual) }
               : o
           )
         );

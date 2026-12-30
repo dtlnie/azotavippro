@@ -75,6 +75,7 @@ export function CreatorView({
   const [isDragging, setIsDragging] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [formatNotes, setFormatNotes] = useState<string[]>([]);
+  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -109,6 +110,7 @@ export function CreatorView({
         if (!editingExam) {
           setQuestions([]);
           setFormatNotes([]);
+          setParseWarnings([]);
         }
         return;
       }
@@ -116,6 +118,7 @@ export function CreatorView({
       const result = parsePlainTextToQuestions(text);
       setQuestions(result.questions);
       setFormatNotes(result.detectedFormatNotes);
+      setParseWarnings(result.warnings.filter((w) => !w.includes('chưa có đáp án')));
       if (!title.trim() && result.questions.length > 0) {
         const suggested = Math.max(5, Math.ceil(result.questions.length * 1.5));
         setDurationMinutes(suggested);
@@ -144,6 +147,7 @@ export function CreatorView({
         const parsed = await parseDocxToQuestions(file);
         setQuestions(parsed.questions);
         setFormatNotes(parsed.detectedFormatNotes);
+        setParseWarnings(parsed.warnings.filter((w) => !w.includes('chưa có đáp án')));
         setSourceName(file.name);
         setSourceType('docx');
         if (!title.trim()) {
@@ -513,10 +517,10 @@ export function CreatorView({
                 </div>
 
                 <div className="mt-4 text-xs text-[var(--text-secondary)] leading-relaxed space-y-1">
-                  <p className="font-semibold text-[var(--text-primary)]">Tự động nhận diện đáp án chuẩn Azota:</p>
+                  <p className="font-semibold text-[var(--text-primary)]">Tự động nhận diện chuẩn Azota &amp; K12Online:</p>
                   <p>· Đáp án gạch chân, tô màu đỏ/xanh, bôi vàng (highlight) hoặc in đậm</p>
-                  <p>· Đánh dấu * trước đáp án (ví dụ: *B. Hà Nội)</p>
-                  <p>· Bảng ĐÁP ÁN ở cuối đề và ảnh minh họa nhúng trong câu hỏi</p>
+                  <p>· Hỗ trợ thẻ <span className="font-mono font-semibold">[SAQ]</span> câu trả lời ngắn (VD: <span className="font-mono">Câu 21: [SAQ] ...</span>)</p>
+                  <p>· Tự động tách &amp; nén ảnh minh họa nhúng trong câu hỏi, bảng biểu và đáp án</p>
                 </div>
               </div>
             ) : (
@@ -559,6 +563,17 @@ export function CreatorView({
               <div className="mt-4 p-3 rounded-[10px] bg-[var(--danger-soft)] border border-[var(--danger)]/35 flex items-start gap-2 text-xs text-[var(--danger)]">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMessage}</span>
+              </div>
+            ) : null}
+
+            {parseWarnings.length > 0 ? (
+              <div className="mt-4 p-3 rounded-[10px] bg-[var(--amber-soft)] border border-[var(--amber)]/35 text-xs text-[var(--amber)] space-y-1">
+                {parseWarnings.map((warn) => (
+                  <div key={warn} className="flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{warn}</span>
+                  </div>
+                ))}
               </div>
             ) : null}
 
@@ -722,14 +737,28 @@ export function CreatorView({
                       </p>
                     )}
 
-                    {q.image ? (
-                      <img
-                        src={q.image}
-                        alt={`Hình minh họa câu ${q.number}`}
-                        referrerPolicy="no-referrer"
-                        className="mt-3 max-h-56 rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white"
-                      />
-                    ) : null}
+                    {(() => {
+                      const qImages =
+                        q.images && q.images.length > 0 ? q.images : q.image ? [q.image] : [];
+                      if (qImages.length === 0) return null;
+                      return (
+                        <div
+                          className={`mt-3 grid gap-2.5 ${
+                            qImages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                          }`}
+                        >
+                          {qImages.map((src, imgIdx) => (
+                            <img
+                              key={`${q.id}-prev-img-${imgIdx}`}
+                              src={src}
+                              alt={`Hình minh họa câu ${q.number}${qImages.length > 1 ? ` (${imgIdx + 1})` : ''}`}
+                              referrerPolicy="no-referrer"
+                              className="max-h-56 w-auto max-w-full rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white p-1"
+                            />
+                          ))}
+                        </div>
+                      );
+                    })()}
 
                     {/* Answer editor per question type */}
                     {q.type === 'mcq' ? (
@@ -838,22 +867,37 @@ export function CreatorView({
                     ) : null}
 
                     {q.type === 'short_answer' ? (
-                      <div className="mt-3.5 flex flex-wrap items-center gap-3">
-                        <label className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">
-                          Đáp án đúng:
-                        </label>
-                        <input
-                          type="text"
-                          value={q.shortAnswer || ''}
-                          onChange={(e) =>
-                            updateQuestion(q.id, { shortAnswer: e.target.value })
-                          }
-                          placeholder="Ví dụ: 84 hoặc 3.5"
-                          className="jf-input w-48 h-9 px-3 text-sm font-mono bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)]"
-                        />
-                        <span className="text-xs text-[var(--text-muted)]">
-                          Nhiều đáp án ngăn cách bằng dấu ;
-                        </span>
+                      <div className="mt-3.5 p-3 rounded-[10px] bg-[var(--bg-subtle)]/70 border border-[var(--border-hairline)] space-y-2.5">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">
+                            Đáp án đúng:
+                          </label>
+                          <input
+                            type="text"
+                            value={q.shortAnswer || ''}
+                            onChange={(e) =>
+                              updateQuestion(q.id, { shortAnswer: e.target.value })
+                            }
+                            placeholder="VD: -125 hoặc 3,5"
+                            className="jf-input w-44 h-9 px-3 text-sm font-mono font-bold bg-[var(--bg-surface)]"
+                          />
+                          {q.shortAnswer &&
+                          /^[0-9\-,.]{1,4}$/.test(q.shortAnswer.split(/\||;/)[0].trim()) ? (
+                            <div className="inline-flex items-center gap-1" aria-hidden="true">
+                              {[0, 1, 2, 3].map((slot) => (
+                                <span
+                                  key={slot}
+                                  className="w-7 h-8 rounded-[6px] border border-[var(--accent)]/45 bg-[var(--accent-soft)] font-mono text-xs font-extrabold text-[var(--accent)] flex items-center justify-center"
+                                >
+                                  {q.shortAnswer!.split(/\||;/)[0].trim()[slot] || ''}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          Chuẩn K12Online: tối đa 4 ký tự gồm số 0–9, dấu <span className="font-mono">-</span>, dấu <span className="font-mono">,</span> hoặc <span className="font-mono">.</span>. Nhiều đáp án ngăn cách bằng dấu <span className="font-mono">;</span>
+                        </p>
                       </div>
                     ) : null}
 

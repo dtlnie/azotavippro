@@ -286,16 +286,32 @@ const QuestionCard = memo(function QuestionCard({
         {question.prompt}
       </p>
 
-      {question.image ? (
-        <div className="mt-4">
-          <img
-            src={question.image}
-            alt={`Minh họa câu ${displayIndex + 1}`}
-            referrerPolicy="no-referrer"
-            className="max-h-72 rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white"
-          />
-        </div>
-      ) : null}
+      {(() => {
+        const qImages =
+          question.images && question.images.length > 0
+            ? question.images
+            : question.image
+              ? [question.image]
+              : [];
+        if (qImages.length === 0) return null;
+        return (
+          <div
+            className={`mt-4 grid gap-3 ${
+              qImages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            {qImages.map((src, imgIdx) => (
+              <img
+                key={`${question.id}-img-${imgIdx}`}
+                src={src}
+                alt={`Minh họa câu ${displayIndex + 1}${qImages.length > 1 ? ` (${imgIdx + 1})` : ''}`}
+                referrerPolicy="no-referrer"
+                className="max-h-72 w-auto max-w-full rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white p-1"
+              />
+            ))}
+          </div>
+        );
+      })()}
 
       {/* MCQ Options */}
       {question.type === 'mcq' ? (
@@ -438,23 +454,139 @@ const QuestionCard = memo(function QuestionCard({
         </div>
       ) : null}
 
-      {/* Short answer */}
+      {/* Short answer — K12Online / GDPT 2025 style 4-cell grid + smooth direct input */}
       {question.type === 'short_answer' ? (
-        <div className="mt-5">
-          <input
-            type="text"
-            value={shortVal}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => onChangeShort(question.id, e.target.value)}
-            placeholder="Nhập đáp án ngắn của bạn..."
-            className="jf-input w-full sm:w-80 h-11 px-4 text-sm font-mono bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)]"
-          />
-          {showFeedback && question.shortAnswer ? (
-            <p className="mt-2 text-xs font-semibold text-[var(--success)]">
-              Đáp án đúng: {question.shortAnswer}
-            </p>
-          ) : null}
-        </div>
+        (() => {
+          const acceptedRaw = (question.shortAnswer || '').split(/\||;/)[0]?.trim() || '';
+          const isStrictShort4 =
+            !acceptedRaw || (/^[0-9\-,.]+$/.test(acceptedRaw) && acceptedRaw.length <= 4);
+          const chars = shortVal.slice(0, 4).split('');
+
+          return (
+            <div className="mt-5 p-4 rounded-[12px] bg-[var(--bg-subtle)]/70 border border-[var(--border-hairline)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <span className="text-xs font-bold text-[var(--text-primary)]">
+                  Trả lời ngắn
+                  {isStrictShort4 ? (
+                    <span className="ml-1.5 font-normal text-[var(--text-muted)]">
+                      (tối đa 4 ký tự · kiểu K12Online)
+                    </span>
+                  ) : null}
+                </span>
+                {isStrictShort4 ? (
+                  <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+                    {Math.min(shortVal.length, 4)}/4
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3.5">
+                {isStrictShort4 ? (
+                  <div
+                    className="inline-flex items-center gap-1.5 shrink-0"
+                    aria-label="Ô xem trước đáp án 4 ký tự"
+                  >
+                    {[0, 1, 2, 3].map((slot) => {
+                      const ch = chars[slot] || '';
+                      return (
+                        <div
+                          key={slot}
+                          className={`w-11 h-12 rounded-[10px] border-2 font-mono text-lg font-extrabold flex items-center justify-center transition-colors ${
+                            showFeedback
+                              ? ch
+                                ? 'bg-[var(--bg-surface)] border-[var(--accent)] text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-muted)]'
+                              : ch
+                                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                                : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {ch}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode={isStrictShort4 ? 'decimal' : 'text'}
+                    maxLength={isStrictShort4 ? 4 : 120}
+                    value={shortVal}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      const next = isStrictShort4
+                        ? e.target.value.replace(/[^0-9\-,.]/g, '').slice(0, 4)
+                        : e.target.value;
+                      onChangeShort(question.id, next);
+                    }}
+                    placeholder={isStrictShort4 ? 'VD: -5 hoặc 3,5' : 'Nhập đáp án ngắn của bạn...'}
+                    className={`jf-input h-12 px-4 text-sm font-mono font-bold bg-[var(--bg-surface)] ${
+                      isStrictShort4 ? 'w-full sm:w-44' : 'w-full sm:w-80'
+                    }`}
+                  />
+
+                  {isStrictShort4 ? (
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (shortVal.length < 4 && !shortVal.includes('-')) {
+                            onChangeShort(question.id, `-${shortVal}`);
+                          }
+                        }}
+                        title="Thêm dấu âm"
+                        className="h-9 w-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                      >
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (shortVal.length < 4 && !shortVal.includes(',') && !shortVal.includes('.')) {
+                            onChangeShort(question.id, `${shortVal},`);
+                          }
+                        }}
+                        title="Thêm dấu phẩy thập phân"
+                        className="h-9 w-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                      >
+                        ,
+                      </button>
+                      {shortVal ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onChangeShort(question.id, '');
+                          }}
+                          className="h-9 px-2.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors"
+                        >
+                          Xóa
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              {isStrictShort4 ? (
+                <p className="mt-2.5 text-[11px] text-[var(--text-muted)]">
+                  Chỉ nhập chữ số 0–9, dấu <span className="font-mono font-semibold">-</span> (số âm) và dấu{' '}
+                  <span className="font-mono font-semibold">,</span> hoặc <span className="font-mono font-semibold">.</span> (phần thập phân).
+                </p>
+              ) : null}
+
+              {showFeedback && question.shortAnswer ? (
+                <p className="mt-2.5 text-xs font-semibold text-[var(--success)]">
+                  Đáp án đúng: <span className="font-mono">{question.shortAnswer}</span>
+                </p>
+              ) : null}
+            </div>
+          );
+        })()
       ) : null}
 
       {/* Practice instant check + explanation */}

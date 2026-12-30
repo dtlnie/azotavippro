@@ -419,14 +419,28 @@ export function ResultView({
                   {q.prompt}
                 </p>
 
-                {q.image ? (
-                  <img
-                    src={q.image}
-                    alt={`Hình câu ${idx + 1}`}
-                    referrerPolicy="no-referrer"
-                    className="mt-3 max-h-60 rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white"
-                  />
-                ) : null}
+                {(() => {
+                  const qImages =
+                    q.images && q.images.length > 0 ? q.images : q.image ? [q.image] : [];
+                  if (qImages.length === 0) return null;
+                  return (
+                    <div
+                      className={`mt-3 grid gap-2.5 ${
+                        qImages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                      }`}
+                    >
+                      {qImages.map((src, imgIdx) => (
+                        <img
+                          key={`${q.id}-res-img-${imgIdx}`}
+                          src={src}
+                          alt={`Hình câu ${idx + 1}${qImages.length > 1 ? ` (${imgIdx + 1})` : ''}`}
+                          referrerPolicy="no-referrer"
+                          className="max-h-60 w-auto max-w-full rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white p-1"
+                        />
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 {q.type === 'mcq' ? (
                   <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -516,20 +530,75 @@ export function ResultView({
                 ) : null}
 
                 {q.type === 'short_answer' ? (
-                  <div className="mt-3.5 flex flex-wrap items-center gap-4 text-sm">
-                    <span className="text-[var(--text-secondary)]">
-                      Bạn trả lời:{' '}
-                      <strong className="font-mono text-[var(--text-primary)]">
-                        {userAns?.type === 'short_answer' && userAns.value.trim()
-                          ? userAns.value
-                          : '(Bỏ trống)'}
-                      </strong>
-                    </span>
-                    <span className="text-[var(--success)] font-semibold">
-                      Đáp án đúng:{' '}
-                      <strong className="font-mono">{q.shortAnswer || '—'}</strong>
-                    </span>
-                  </div>
+                  (() => {
+                    const userVal =
+                      userAns?.type === 'short_answer' ? userAns.value.trim() : '';
+                    const keyVal = (q.shortAnswer || '').split(/\||;/)[0]?.trim() || '';
+                    const useCells =
+                      keyVal.length > 0 &&
+                      keyVal.length <= 4 &&
+                      /^[0-9\-,.]+$/.test(keyVal) &&
+                      userVal.length <= 4;
+                    const isRight = status === 'correct';
+
+                    return (
+                      <div className="mt-3.5 p-3.5 rounded-[10px] bg-[var(--bg-subtle)]/70 border border-[var(--border-hairline)] flex flex-wrap items-center gap-6 text-sm">
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                            Bạn điền:
+                          </span>
+                          {useCells ? (
+                            <div className="inline-flex items-center gap-1">
+                              {[0, 1, 2, 3].map((slot) => (
+                                <span
+                                  key={slot}
+                                  className={`w-8 h-9 rounded-[7px] border font-mono text-sm font-extrabold flex items-center justify-center ${
+                                    !userVal
+                                      ? 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-muted)]'
+                                      : isRight
+                                        ? 'bg-[var(--success-soft)] border-[var(--success)]/45 text-[var(--success)]'
+                                        : 'bg-[var(--danger-soft)] border-[var(--danger)]/45 text-[var(--danger)]'
+                                  }`}
+                                >
+                                  {userVal[slot] || ''}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <strong
+                              className={`font-mono ${
+                                isRight ? 'text-[var(--success)]' : 'text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {userVal || '(Bỏ trống)'}
+                            </strong>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-xs font-semibold text-[var(--success)]">
+                            Đáp án đúng:
+                          </span>
+                          {useCells ? (
+                            <div className="inline-flex items-center gap-1">
+                              {[0, 1, 2, 3].map((slot) => (
+                                <span
+                                  key={slot}
+                                  className="w-8 h-9 rounded-[7px] border border-[var(--success)]/45 bg-[var(--success-soft)] font-mono text-sm font-extrabold text-[var(--success)] flex items-center justify-center"
+                                >
+                                  {keyVal[slot] || ''}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <strong className="font-mono text-[var(--success)]">
+                              {q.shortAnswer || '—'}
+                            </strong>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()
                 ) : null}
 
                 {q.explanation ? (
