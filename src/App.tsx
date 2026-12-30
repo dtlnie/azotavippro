@@ -935,7 +935,7 @@ export default function App() {
 
       <footer className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-          <span>AzotaVipPro · Hệ thống thi trắc nghiệm trực tuyến</span>
+          <span>AzotaVipPro • Tùng Lâm</span>
           <span>
             {isAdmin
               ? `Quản trị viên: ${authUser?.email || ''}`
