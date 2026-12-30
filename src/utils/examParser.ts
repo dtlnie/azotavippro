@@ -41,6 +41,13 @@ function normalizeWhitespace(s: string): string {
     .trim();
 }
 
+function cleanDisplayText(s: string): string {
+  return s
+    .replace(/\t+/g, ' ')
+    .replace(/[ ]{2,}/g, ' ')
+    .trim();
+}
+
 function normalizeShortAnswer(s: string): string {
   return s
     .trim()
@@ -275,7 +282,7 @@ async function extractDocxParagraphs(
           if (cName === 't') {
             appendText(child.textContent || '', props);
           } else if (cName === 'tab') {
-            appendText('    ', props);
+            appendText('\t', props);
           } else if (cName === 'br' || cName === 'cr') {
             segments.push({ runs: [], images: [] });
           } else if (cName === 'drawing' || cName === 'pict' || cName === 'object' || cName === 'AlternateContent') {
@@ -349,16 +356,32 @@ async function extractDocxParagraphs(
           for (const row of rows) {
             const cells = Array.from(row.children).filter((el) => el.localName === 'tc');
 
-            // Detect compact answer key table rows (no images inside)
+            // Detect genuine compact answer-key table rows ONLY (never merge MCQ option tables like |A. 1|B. 2| or |1|2|3|4|)
             const rawCells = cells.map((tc) => normalizeWhitespace(tc.textContent || ''));
             const hasDrawingInRow =
               row.getElementsByTagNameNS('*', 'blip').length > 0 ||
               row.getElementsByTagNameNS('*', 'imagedata').length > 0;
+            const looksLikeOptionRow = rawCells.some((c) =>
+              /^\*?[A-F]\s*[\.\)\:\/]\s*/i.test(c)
+            );
+            const isExplicitKeyPairCell = (c: string) =>
+              /^\d{1,3}\s*[\.\)\-:\s]?\s*[A-F]$/i.test(c);
+            const isAllSingleLetters =
+              rawCells.length >= 3 && rawCells.every((c) => /^[A-F]$/i.test(c));
+            const isSequentialNumbers =
+              rawCells.length >= 3 &&
+              rawCells.every((c) => /^\d{1,3}\.?$/.test(c)) &&
+              parseInt(rawCells[0], 10) >= 1 &&
+              parseInt(rawCells[1], 10) === parseInt(rawCells[0], 10) + 1 &&
+              parseInt(rawCells[rawCells.length - 1], 10) > 4;
             const hasAnswerKeyRow =
               !hasDrawingInRow &&
+              !looksLikeOptionRow &&
               rawCells.length >= 2 &&
-              rawCells.every((c) => c.length <= 16) &&
-              rawCells.some((c) => /^\d{1,3}[\.\)\-\s:]*[A-Da-d]?$/.test(c));
+              rawCells.every((c) => c.length <= 12) &&
+              (rawCells.filter(isExplicitKeyPairCell).length >= 2 ||
+                isAllSingleLetters ||
+                isSequentialNumbers);
 
             if (hasAnswerKeyRow) {
               const joined = rawCells.filter(Boolean).join('  ');
@@ -438,105 +461,113 @@ function extractAnswerKeyBlock(lines: string[]): {
   answerMap: Record<number, { type: 'mcq' | 'tf' | 'short'; value: string }>;
   foundAnswerBlock: boolean;
 } {
-  const keyHeaderRegex =
-    /^(?:\*{0,2})\s*(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN\s*(?:VÀ\s*HƯỚNG\s*DẪN|CHI\s*TIẾT|THAM\s*KHẢO)?|HƯỚNG\s*DẪN\s*CHẤM|ANSWER\s*KEY|KEY)\s*(?::|\-|\.|–)?\s*(?:\*{0,2})$/i;
+  const strongKeyHeaderRegex =
+    /^(?:\*{0,2})\s*(?:BẢNG\s+ĐÁP\s+ÁN|HƯỚNG\s+DẪN\s+CHẤM|ANSWER\s+KEY)\s*(?::|\-|\.|–)?\s*(?:\*{0,2})$/i;
+  const genericKeyHeaderRegex =
+    /^(?:\*{0,2})\s*(?:ĐÁP\s+ÁN\s*(?:VÀ\s*HƯỚNG\s*DẪN|CHI\s*TIẾT|THAM\s*KHẢO)?|KEY)\s*(?::|\-|\.|–)?\s*(?:\*{0,2})$/i;
 
-  let splitIndex = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = normalizeWhitespace(lines[i]);
-    if (!line) continue;
-    if (keyHeaderRegex.test(line)) {
-      // Only treat as trailing answer key block if it's in the second half or after questions exist
-      if (i > 0) {
-        splitIndex = i;
-        break;
+  const parseKeyLines = (keyLines: string[]) => {
+    const map: Record<number, { type: 'mcq' | 'tf' | 'short'; value: string }> = {};
+    const joinedKey = keyLines.join('\n');
+
+    // Pattern 1: compact MCQ keys like "1.A", "1. A", "1A", "Câu 1: A", "1 - B", "1) D"
+    const mcqRegex =
+      /(?:^|[\s,;|])(?:Câu|Bài|Question)?\s*(\d{1,3})\s*(?:[\.\)\-:\s]+)\s*([A-F])(?=$|[\s,;|])/gi;
+    let m: RegExpExecArray | null;
+    while ((m = mcqRegex.exec(joinedKey)) !== null) {
+      const num = parseInt(m[1], 10);
+      const letter = m[2].toUpperCase();
+      if (!map[num]) {
+        map[num] = { type: 'mcq', value: letter };
       }
     }
-  }
 
-  const answerMap: Record<number, { type: 'mcq' | 'tf' | 'short'; value: string }> = {};
-  if (splitIndex === -1) {
-    return { bodyLines: lines, answerMap, foundAnswerBlock: false };
-  }
-
-  const keyLines = lines.slice(splitIndex + 1);
-  const bodyLines = lines.slice(0, splitIndex);
-  const joinedKey = keyLines.join('\n');
-
-  // Pattern 1: compact MCQ keys like "1.A", "1. A", "1A", "Câu 1: A", "1 - B", "1) D"
-  const mcqRegex = /(?:^|[\s,;|])(?:Câu|Bài|Question)?\s*(\d{1,3})\s*(?:[\.\)\-:\s]+)\s*([A-F])(?=$|[\s,;|])/gi;
-  let m: RegExpExecArray | null;
-  while ((m = mcqRegex.exec(joinedKey)) !== null) {
-    const num = parseInt(m[1], 10);
-    const letter = m[2].toUpperCase();
-    if (!answerMap[num]) {
-      answerMap[num] = { type: 'mcq', value: letter };
-    }
-  }
-
-  // Pattern 2: super-compact pairs without separator: "1A 2B 3C"
-  const compactRegex = /\b(\d{1,3})([A-F])\b/gi;
-  while ((m = compactRegex.exec(joinedKey)) !== null) {
-    const num = parseInt(m[1], 10);
-    const letter = m[2].toUpperCase();
-    if (!answerMap[num]) {
-      answerMap[num] = { type: 'mcq', value: letter };
-    }
-  }
-
-  // Pattern 3: table-style two rows where row 1 is numbers and row 2 is letters
-  const cleanedKeyLines = keyLines.map((l) => normalizeWhitespace(l)).filter(Boolean);
-  for (let i = 0; i < cleanedKeyLines.length - 1; i++) {
-    const row1 = cleanedKeyLines[i].split(/\s+/);
-    const row2 = cleanedKeyLines[i + 1].split(/\s+/);
-    if (
-      row1.length >= 2 &&
-      row1.length === row2.length &&
-      row1.every((t) => /^\d{1,3}\.?$/.test(t)) &&
-      row2.every((t) => /^[A-F]$/i.test(t))
-    ) {
-      row1.forEach((nToken, idx) => {
-        const num = parseInt(nToken.replace('.', ''), 10);
-        answerMap[num] = { type: 'mcq', value: row2[idx].toUpperCase() };
-      });
-    }
-  }
-
-  // Pattern 4: GDPT 2018 True/False keys like "Câu 1: a-Đ, b-S, c-Đ, d-S" or "1. Đ S Đ S"
-  for (const kl of cleanedKeyLines) {
-    const tfLineMatch = kl.match(/^(?:Câu|Bài)?\s*(\d{1,3})\s*[:\.\-\)]\s*(.+)$/i);
-    if (tfLineMatch) {
-      const num = parseInt(tfLineMatch[1], 10);
-      const rest = tfLineMatch[2].trim();
-      const tfMatches = Array.from(rest.matchAll(/([abcd])\s*[:\-\)\s]\s*(Đ|D|S|Đúng|Sai|True|False|T|F)/gi));
-      if (tfMatches.length >= 2) {
-        const serialized = tfMatches
-          .map((tm) => {
-            const k = tm[1].toLowerCase();
-            const v = /^[đdt]/i.test(tm[2]) ? 'T' : 'F';
-            return `${k}:${v}`;
-          })
-          .join(',');
-        answerMap[num] = { type: 'tf', value: serialized };
-        continue;
+    // Pattern 2: super-compact pairs without separator: "1A 2B 3C"
+    const compactRegex = /\b(\d{1,3})([A-F])\b/gi;
+    while ((m = compactRegex.exec(joinedKey)) !== null) {
+      const num = parseInt(m[1], 10);
+      const letter = m[2].toUpperCase();
+      if (!map[num]) {
+        map[num] = { type: 'mcq', value: letter };
       }
+    }
 
-      // Check short answer numeric/text value when not just a single letter A-F
-      if (!/^[A-F]$/i.test(rest) && !/\b\d+[A-F]\b/i.test(rest) && rest.length <= 24) {
-        if (!answerMap[num]) {
-          answerMap[num] = { type: 'short', value: rest };
+    // Pattern 3: table-style two rows where row 1 is numbers and row 2 is letters
+    const cleanedKeyLines = keyLines.map((l) => normalizeWhitespace(l)).filter(Boolean);
+    for (let i = 0; i < cleanedKeyLines.length - 1; i++) {
+      const row1 = cleanedKeyLines[i].split(/\s+/);
+      const row2 = cleanedKeyLines[i + 1].split(/\s+/);
+      if (
+        row1.length >= 2 &&
+        row1.length === row2.length &&
+        row1.every((t) => /^\d{1,3}\.?$/.test(t)) &&
+        row2.every((t) => /^[A-F]$/i.test(t))
+      ) {
+        row1.forEach((nToken, idx) => {
+          const num = parseInt(nToken.replace('.', ''), 10);
+          map[num] = { type: 'mcq', value: row2[idx].toUpperCase() };
+        });
+      }
+    }
+
+    // Pattern 4: GDPT 2018 True/False keys like "Câu 1: a-Đ, b-S, c-Đ, d-S"
+    for (const kl of cleanedKeyLines) {
+      const tfLineMatch = kl.match(/^(?:Câu|Bài)?\s*(\d{1,3})\s*[:\.\-\)]\s*(.+)$/i);
+      if (tfLineMatch) {
+        const num = parseInt(tfLineMatch[1], 10);
+        const rest = tfLineMatch[2].trim();
+        const tfMatches = Array.from(
+          rest.matchAll(/([abcd])\s*[:\-\)\s]\s*(Đ|D|S|Đúng|Sai|True|False|T|F)/gi)
+        );
+        if (tfMatches.length >= 2) {
+          const serialized = tfMatches
+            .map((tm) => {
+              const k = tm[1].toLowerCase();
+              const v = /^[đdt]/i.test(tm[2]) ? 'T' : 'F';
+              return `${k}:${v}`;
+            })
+            .join(',');
+          map[num] = { type: 'tf', value: serialized };
+          continue;
+        }
+
+        if (!/^[A-F]$/i.test(rest) && !/\b\d+[A-F]\b/i.test(rest) && rest.length <= 24) {
+          if (!map[num]) {
+            map[num] = { type: 'short', value: rest };
+          }
         }
       }
     }
+
+    return map;
+  };
+
+  // Search from end, only accept a block that truly contains multiple question keys (avoid cutting off a single question's "Đáp án:")
+  for (let i = lines.length - 1; i > 0; i--) {
+    const line = normalizeWhitespace(lines[i]);
+    if (!line) continue;
+    const isStrong = strongKeyHeaderRegex.test(line);
+    const isGeneric = genericKeyHeaderRegex.test(line);
+    if (!isStrong && !isGeneric) continue;
+
+    const candidateLines = lines.slice(i + 1);
+    const candidateMap = parseKeyLines(candidateLines);
+    const keyCount = Object.keys(candidateMap).length;
+    if ((isStrong && keyCount >= 1) || keyCount >= 2) {
+      return {
+        bodyLines: lines.slice(0, i),
+        answerMap: candidateMap,
+        foundAnswerBlock: true,
+      };
+    }
   }
 
-  return { bodyLines, answerMap, foundAnswerBlock: Object.keys(answerMap).length > 0 };
+  return { bodyLines: lines, answerMap: {}, foundAnswerBlock: false };
 }
 
-/**
- * Split a line that contains multiple inline options (e.g. "A. 1    B. 2    C. 3    D. 4")
- */
-function splitInlineMcqOptions(line: string): Array<{
+// Helper logic moved into extractAnswerKeyBlock above
+
+interface InlineOptionMatch {
   raw: string;
   label: string;
   content: string;
@@ -544,49 +575,195 @@ function splitInlineMcqOptions(line: string): Array<{
   startIdx: number;
   markerEndIdx: number;
   contentEndIdx: number;
-}> {
-  const regex = /(?:^|[\s\t]+)(\*)?([A-F])\s*([*])?\s*[\.\)\:](?=\s|$)/g;
-  const matches: Array<{
+}
+
+/**
+ * Pick the longest clean strictly sequential option chain (e.g. A->B->C->D, or A->B, or C->D).
+ * When multiple candidates share the same label (e.g. "A. Điểm B. nằm giữa   B. Điểm C."),
+ * prefer candidates with a stronger delimiter boundary (tab / multi-space / start / non-noun-prefix).
+ */
+function pickSequentialChain<
+  T extends { label: string; markerStart: number; score?: number }
+>(matches: T[]): T[] {
+  if (matches.length <= 1) return matches;
+
+  const buildFrom = (startIdx: number): T[] => {
+    const chain: T[] = [matches[startIdx]];
+    let expectedCode = matches[startIdx].label.charCodeAt(0) + 1;
+    let i = startIdx + 1;
+
+    while (i < matches.length) {
+      const code = matches[i].label.charCodeAt(0);
+      if (code !== expectedCode) {
+        i++;
+        continue;
+      }
+      // Gather all consecutive candidates for expectedCode before the next sequential label appears
+      const candidates: T[] = [];
+      let j = i;
+      while (j < matches.length && matches[j].label.charCodeAt(0) <= expectedCode) {
+        if (matches[j].label.charCodeAt(0) === expectedCode) {
+          candidates.push(matches[j]);
+        }
+        j++;
+      }
+      // Pick the candidate with the highest boundary score (tie-break: earliest)
+      let bestCand = candidates[0];
+      for (const c of candidates) {
+        if ((c.score ?? 0) > (bestCand.score ?? 0)) {
+          bestCand = c;
+        }
+      }
+      chain.push(bestCand);
+      expectedCode++;
+      i = j;
+    }
+
+    return chain;
+  };
+
+  let best: T[] = [];
+  let bestScore = -Infinity;
+  for (let i = 0; i < matches.length; i++) {
+    const chain = buildFrom(i);
+    const totalScore = chain.reduce((acc, item) => acc + (item.score ?? 0), 0);
+    const betterLength = chain.length > best.length;
+    const sameLenBetterScore = chain.length === best.length && totalScore > bestScore;
+    const sameLenStartsEarlier =
+      chain.length === best.length &&
+      totalScore === bestScore &&
+      best.length > 0 &&
+      chain[0].label === 'A' &&
+      best[0].label !== 'A';
+    if (betterLength || sameLenBetterScore || sameLenStartsEarlier) {
+      best = chain;
+      bestScore = totalScore;
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Split a line containing one or multiple inline MCQ options, handling:
+ * - Tab or multi-space separated: "A. 1    B. 2    C. 3    D. 4"
+ * - Missing space before next label: "A. Hà Nội.B. Huế.C. Đà Nẵng.D. TP.HCM" or "A.10B.20C.30D.40"
+ * - Missing space after dot: "A.10  B.20"
+ * - Slash/paren/colon separators: "A) ...", "A/ ...", "(A) ..."
+ * - Markdown bold/bullet prefixes: "**A.** 10", "• A. 10", "*A. 10"
+ */
+function splitInlineMcqOptions(
+  line: string,
+  options?: { allowSingleAtEnd?: boolean; expectedNextLabel?: string }
+): InlineOptionMatch[] {
+  // Match option label NOT preceded by an ASCII letter (prevents matching "AB.", "THPT.", "subB.")
+  // Allows start-of-line, whitespace, tab, digits, or punctuation (.,;:?!)•–—*-
+  const markerRegex =
+    /(?:^|(?<=[\s\t.,;:?!)\]"'•–—])|(?<=\d))(?:\*{1,2})?(\*)?([A-F])\s*(\*)?(?:\*{1,2})?\s*([\.\)\:\/])(?:\*{1,2})?(?=\s|$|[^\s\.])/g;
+
+  const rawMatches: Array<{
     label: string;
     hasAsterisk: boolean;
     markerStart: number;
     markerEnd: number;
+    sep: string;
+    score: number;
   }> = [];
 
+  const geometryPrefixRegex =
+    /(?:điểm|đường|thẳng|cạnh|góc|đoạn|tam\s*giác|mặt|hình|tia|vectơ|vector|tại|qua|nhóm|lớp|phòng|khu|hạng|cấp|loại|bạn|người|câu|phần|mục|bước|phép|hệ|mệnh\s*đề)\s+$/i;
+
   let m: RegExpExecArray | null;
-  while ((m = regex.exec(line)) !== null) {
+  while ((m = markerRegex.exec(line)) !== null) {
     const leadStar = m[1] === '*';
-    const trailStar = m[3] === '*';
     const label = m[2];
-    const matchStr = m[0];
-    const leadingSpaces = matchStr.length - matchStr.trimStart().length;
-    const markerStart = m.index + leadingSpaces;
-    const markerEnd = m.index + matchStr.length;
-    matches.push({
+    const trailStar = m[3] === '*';
+    const sep = m[4];
+    const matchStart = m.index;
+    const matchEnd = m.index + m[0].length;
+
+    const nextChar = line[matchEnd] || '';
+    const prevChar = matchStart > 0 ? line[matchStart - 1] : '';
+    if (sep === '/' && nextChar && nextChar !== ' ' && nextChar !== '\t') continue;
+    if (/[A-Za-zÀ-ỹ]/.test(prevChar)) continue;
+    if (sep === ':' && /\d/.test(prevChar)) continue;
+
+    // Score delimiter strength so real option boundaries beat mid-text "Điểm B."
+    const beforeSlice = line.slice(Math.max(0, matchStart - 16), matchStart);
+    let score = 1;
+    if (matchStart === 0) score = 5;
+    else if (beforeSlice.endsWith('\t')) score = 5;
+    else if (/[ \t]{2,}$/.test(beforeSlice)) score = 4;
+    else if (/[;?!]\s*$/.test(beforeSlice)) score = 3;
+    else if (/[.,]\s*$/.test(beforeSlice)) score = 2;
+    else if (/\d$/.test(beforeSlice)) score = 3; // e.g. "A.10B.20"
+    if (geometryPrefixRegex.test(beforeSlice)) score -= 4;
+
+    rawMatches.push({
       label,
       hasAsterisk: leadStar || trailStar,
-      markerStart,
-      markerEnd,
+      markerStart: matchStart,
+      markerEnd: matchEnd,
+      sep,
+      score,
     });
   }
 
-  // Validate: if multiple options on one line, ensure they look sequential or start with A/B/C/D
-  if (matches.length === 0) return [];
-  if (matches.length > 1) {
-    const labels = matches.map((x) => x.label);
-    const hasDup = new Set(labels).size !== labels.length;
-    const isIncreasing = matches.every((x, i) => i === 0 || x.label.charCodeAt(0) > matches[i - 1].label.charCodeAt(0));
-    if (hasDup || !isIncreasing) {
+  // Also detect "(A) ..." / "(B) ..." style inline options if none matched above
+  if (rawMatches.length === 0) {
+    const parenRegex = /(?:^|(?<=[\s\t.,;:?!]))(\*)?\(([A-F])\)(\*)?(?=\s|$|[^\s])/g;
+    while ((m = parenRegex.exec(line)) !== null) {
+      rawMatches.push({
+        label: m[2],
+        hasAsterisk: m[1] === '*' || m[3] === '*',
+        markerStart: m.index,
+        markerEnd: m.index + m[0].length,
+        sep: '()',
+        score: m.index === 0 ? 5 : 2,
+      });
+    }
+  }
+
+  if (rawMatches.length === 0) return [];
+
+  // Choose the cleanest sequential chain
+  const chain = rawMatches.length > 1 ? pickSequentialChain(rawMatches) : rawMatches;
+
+  if (chain.length === 1) {
+    const only = chain[0];
+    const prefixBefore = line.slice(0, only.markerStart).replace(/[\s\t•–—\-*]+/g, '');
+    const isAtLineStart = prefixBefore.length === 0;
+    const isExpectedContinuation =
+      Boolean(options?.expectedNextLabel) && only.label === options?.expectedNextLabel;
+    const isQuestionInlineA =
+      Boolean(options?.allowSingleAtEnd) && only.label === 'A' && only.markerStart > 0;
+
+    if (!isAtLineStart && !isQuestionInlineA && !(isExpectedContinuation && only.markerStart <= 4)) {
       return [];
     }
   } else {
-    // Single option must start at beginning of trimmed line
-    if (matches[0].markerStart > 2) return [];
+    // If multiple options on one line, verify the chain starts plausibly (A..E) and has no huge bogus gap
+    const firstCode = chain[0].label.charCodeAt(0);
+    if (chain.length === 2) {
+      // Allow A+B or C+D or E+F or continuation right after expectedNextLabel
+      const pairOk =
+        firstCode === 'A'.charCodeAt(0) ||
+        firstCode === 'C'.charCodeAt(0) ||
+        firstCode === 'E'.charCodeAt(0) ||
+        (Boolean(options?.expectedNextLabel) && chain[0].label === options?.expectedNextLabel);
+      if (!pairOk) return [];
+    }
   }
 
-  return matches.map((x, idx) => {
-    const nextStart = idx < matches.length - 1 ? matches[idx + 1].markerStart : line.length;
-    const content = line.slice(x.markerEnd, nextStart).trim();
+  // Ensure each extracted option doesn't accidentally match if separated by nothing inside prompt like "H₂O. A."
+  // Wait: stripping trailing delimiter (like `;` or `,` or extra spaces) between glued options gives super clean text!
+  return chain.map((x, idx) => {
+    const nextStart = idx < chain.length - 1 ? chain[idx + 1].markerStart : line.length;
+    let content = line.slice(x.markerEnd, nextStart).trim();
+    if (idx < chain.length - 1) {
+      // Trim trailing tab/spaces and lone separator semicolon placed purely between glued options
+      content = content.replace(/[\t ]+$/, '').replace(/\s*;\s*$/, '').trim();
+    }
     return {
       raw: line.slice(x.markerStart, nextStart),
       label: x.label,
@@ -595,6 +772,67 @@ function splitInlineMcqOptions(line: string): Array<{
       startIdx: x.markerStart,
       markerEndIdx: x.markerEnd,
       contentEndIdx: nextStart,
+    };
+  });
+}
+
+/**
+ * Split a line containing one or multiple inline True/False statements:
+ * e.g. "a) Ý 1   b) Ý 2   c) Ý 3   d) Ý 4" or "a. Ý 1  b. Ý 2"
+ */
+function splitInlineTfItems(
+  line: string
+): Array<{ label: string; content: string; hasAsterisk: boolean; startIdx: number }> {
+  const regex = /(?:^|(?<=[\s\t.;?!]))(?:\*{1,2})?(\*)?([a-d])(?:\*{1,2})?\s*([\)\.])(?:\*{1,2})?(?=\s|$|[^\s\.])/g;
+  const rawMatches: Array<{
+    label: string;
+    hasAsterisk: boolean;
+    markerStart: number;
+    markerEnd: number;
+  }> = [];
+
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(line)) !== null) {
+    const prevChar = m.index > 0 ? line[m.index - 1] : '';
+    if (/[A-Za-zÀ-ỹ\d]/.test(prevChar)) continue;
+    rawMatches.push({
+      label: m[2].toLowerCase(),
+      hasAsterisk: m[1] === '*',
+      markerStart: m.index,
+      markerEnd: m.index + m[0].length,
+    });
+  }
+
+  if (rawMatches.length === 0) return [];
+  const chain = rawMatches.length > 1 ? pickSequentialChain(rawMatches) : rawMatches;
+
+  if (chain.length === 1) {
+    const prefixBefore = line.slice(0, chain[0].markerStart).replace(/[\s\t•–—\-*]+/g, '');
+    if (prefixBefore.length > 0) return [];
+    // Single lowercase "a." requires explicit `)` or a space right after `.` so we don't split normal abbreviations
+    const only = chain[0];
+    const sepChar = line.slice(only.markerStart, only.markerEnd);
+    const nextChar = line[only.markerEnd] || '';
+    if (sepChar.includes('.') && !sepChar.includes(')') && nextChar && nextChar !== ' ' && nextChar !== '\t') {
+      return [];
+    }
+  } else {
+    // Multiple inline TF items should be at least 2 sequential lowercase labels starting at 'a' or 'c'
+    const first = chain[0].label;
+    if (first !== 'a' && first !== 'c') return [];
+  }
+
+  return chain.map((x, idx) => {
+    const nextStart = idx < chain.length - 1 ? chain[idx + 1].markerStart : line.length;
+    let content = line.slice(x.markerEnd, nextStart).trim();
+    if (idx < chain.length - 1) {
+      content = content.replace(/[\t ]+$/, '').replace(/\s*;\s*$/, '').trim();
+    }
+    return {
+      label: x.label,
+      content,
+      hasAsterisk: x.hasAsterisk,
+      startIdx: x.markerStart,
     };
   });
 }
@@ -654,29 +892,72 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
     formatNotes.add('Đã nhận diện bảng đáp án cuối đề');
   }
 
-  const sectionHeaderRegex = /^(?:\*{0,2})\s*(?:PHẦN|PART)\s+([IVX\d]+)[\.\:\s\-]*(.*)$/i;
+  const sectionHeaderRegex =
+    /^(?:\*{0,2})\s*(?:PHẦN|PART)\s+([IVX\d]+)\s*(?:[\.\:\-–]\s*(.*)|$)/i;
+  // Require real punctuation separator after question number (prevents prose like "Câu 1 đã cho biết..." from splitting!)
   const questionStartRegex =
-    /^(?:\*{0,2})\s*(?:Câu|Bài|Question|Q)\s*(\d{1,3})\s*(?:\([^)]{1,24}\))?\s*[\.\:\)\-]?\s*(.*)$/i;
-  const numericStartRegex = /^(\d{1,3})\s*[\.\)]\s+(.+)$/;
-  const tfStartRegex = /^(\*)?([a-d])\)\s*(.+)$/;
+    /^(?:\*{0,2})\s*(?:Câu|Bài|Question)\s*(\d{1,3})\s*(?:\([^)]{1,24}\))?\s*(?:\*{0,2})\s*([\.\:\)\-])\s*(?:\*{0,2})\s*(.*)$/i;
+  const questionBareHeaderRegex =
+    /^(?:\*{0,2})\s*(?:Câu|Bài|Question|Q)\s*(\d{1,3})\s*(?:\([^)]{1,24}\))?\s*(?:\*{0,2})\s*(\[[A-Za-zÀ-ỹ0-9_/\s]{1,12}\].*)?$/i;
+  const qShortStartRegex =
+    /^(?:\*{0,2})\s*Q\s*(\d{1,3})\s*(?:\([^)]{1,24}\))?\s*([\.\:\)])\s*(.*)$/;
+  const numericStartRegex = /^(\d{1,3})\s*([\.\)])\s+(.+)$/;
   const explanationStartRegex =
-    /^(?:Lời\s*giải|Giải\s*thích|Hướng\s*dẫn(?:\s*giải)?|HDG?|Explanation)\s*[\:\.\-]\s*(.*)$/i;
+    /^(?:\*{0,2})\s*(?:Lời\s*giải|Giải\s*thích|Hướng\s*dẫn(?:\s*giải)?|HDG?|Explanation)\s*(?:\*{0,2})\s*[\:\.\-]\s*(.*)$/i;
+  // Require separator for Đáp án:/Đáp số:/Trả lời:/Kết quả:/Key:/ĐA: so prompts like "Chọn đáp án đúng nhất" aren't eaten!
   const inlineAnswerRegex =
-    /^(?:Đáp\s*án|Đáp\s*số|Trả\s*lời|Kết\s*quả|Chọn|Answer|Key|ĐA)\s*[\:\-\.]?\s*(.+)$/i;
+    /^(?:\*{0,2})\s*(?:(?:Đáp\s*án|Đáp\s*số|Trả\s*lời|Kết\s*quả|Answer|Key|ĐA)\s*[\:\-\.]\s*(.+)|Chọn\s+([A-F])(?:\s*[\.\)])?\s*)$/i;
+  const standaloneAnswerHeaderRegex =
+    /^(?:\*{0,2})\s*(?:Đáp\s*án|Đáp\s*số|Trả\s*lời|Kết\s*quả|Answer|Key|ĐA)\s*[\:\-\.]?\s*(?:\*{0,2})$/i;
+
+  // Pre-scan: does the exam use explicit "Câu N:" / "Bài N." / "Question N:" headers?
+  // When true, NEVER split on bare numeric lines like "1.", "2.", "3." inside prompts or solutions!
+  let explicitQuestionHeaderCount = 0;
+  for (const p of trimmedParagraphs) {
+    const l = normalizeWhitespace(p.text);
+    if (
+      questionStartRegex.test(l) ||
+      qShortStartRegex.test(l) ||
+      questionBareHeaderRegex.test(l)
+    ) {
+      explicitQuestionHeaderCount++;
+    }
+  }
+  const hasExplicitQuestionKeywords = explicitQuestionHeaderCount >= 1;
 
   let currentSection: string | undefined;
   let currentSectionType: QuestionType | null = null;
   let currentQ: ExamQuestion | null = null;
   let inExplanation = false;
+  let awaitingInlineAnswer = false;
   let lastTarget: 'prompt' | 'option' | 'tf' | 'explanation' = 'prompt';
+  let lastPromptLineEndedWithColon = false;
   let pendingImages: string[] = [];
 
   // Track which options had bold formatting inside each question (only treat bold as key when *some* not *all* options are bold)
   const boldOptionTracker: Record<string, Set<string>> = {};
 
   const finalizeQuestion = (q: ExamQuestion) => {
-    q.prompt = q.prompt.trim();
-    if (q.explanation) q.explanation = q.explanation.trim();
+    q.prompt = q.prompt
+      .split('\n')
+      .map((l) => cleanDisplayText(l))
+      .join('\n')
+      .trim();
+    q.options = q.options.map((o) => ({
+      ...o,
+      text: cleanDisplayText(o.text),
+    }));
+    q.tfItems = q.tfItems.map((it) => ({
+      ...it,
+      text: cleanDisplayText(it.text),
+    }));
+    if (q.explanation) {
+      q.explanation = q.explanation
+        .split('\n')
+        .map((l) => cleanDisplayText(l))
+        .join('\n')
+        .trim();
+    }
 
     // Auto-detect question type if ambiguous
     if (q.tfItems.length >= 2 && q.options.length === 0) {
@@ -760,27 +1041,49 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         currentSectionType = null;
       }
       inExplanation = false;
+      awaitingInlineAnswer = false;
+      lastPromptLineEndedWithColon = false;
       continue;
     }
 
-    // 2. Check Question Start ("Câu 1:", "Câu 1: [SAQ]", "Bài 2.", "1. ...")
-    const qMatch = rawLine.match(questionStartRegex);
-    const nMatch = !qMatch && !currentQ?.prompt ? rawLine.match(numericStartRegex) : null;
-    const isStrongNumericStart =
-      !qMatch &&
-      numericStartRegex.test(rawLine) &&
-      (() => {
-        const m = rawLine.match(numericStartRegex);
-        if (!m) return false;
-        const num = parseInt(m[1], 10);
-        const expected = currentQ ? currentQ.number + 1 : 1;
-        return num === expected || (num === 1 && !currentQ) || (!currentQ && num <= 200);
-      })();
+    // 2. Check Question Start ("Câu 1:", "Câu 1: [SAQ]", "Bài 2.", or numeric "1." when exam has no explicit "Câu" headers)
+    const explicitMatch =
+      rawLine.match(questionStartRegex) ||
+      rawLine.match(qShortStartRegex) ||
+      rawLine.match(questionBareHeaderRegex);
 
-    if (qMatch || nMatch || isStrongNumericStart) {
-      const m = qMatch || rawLine.match(numericStartRegex)!;
-      const num = parseInt(m[1], 10);
-      const rawRest = (m[2] || '').replace(/^\*{1,2}/, '').trim();
+    let parsedStart: { num: number; rest: string } | null = null;
+    if (explicitMatch) {
+      const num = parseInt(explicitMatch[1], 10);
+      // Group 3 holds rest for questionStartRegex/qShortStartRegex, group 2 for bare header
+      const rest = (explicitMatch.length >= 4 ? explicitMatch[3] : explicitMatch[2]) || '';
+      parsedStart = { num, rest };
+    } else if (!hasExplicitQuestionKeywords && !inExplanation) {
+      const nm = rawLine.match(numericStartRegex);
+      if (nm) {
+        const num = parseInt(nm[1], 10);
+        const rest = nm[3] || '';
+        if (!currentQ) {
+          if (num <= 200) parsedStart = { num, rest };
+        } else {
+          const expected: number = currentQ.number + 1;
+          const currentHasBodyOrOptions =
+            currentQ.options.length >= 2 ||
+            currentQ.tfItems.length >= 2 ||
+            Boolean(currentQ.shortAnswer);
+          // Avoid splitting a numbered sub-list inside a question prompt (e.g. "Chọn các ý đúng:\n1. ...\n2. ...")
+          const looksLikeSubList =
+            !currentHasBodyOrOptions && (lastPromptLineEndedWithColon || /\b1[\.\)]\s/.test(currentQ.prompt));
+          if (num === expected && !looksLikeSubList && currentQ.prompt.length > 0) {
+            parsedStart = { num, rest };
+          }
+        }
+      }
+    }
+
+    if (parsedStart) {
+      const num: number = parsedStart.num;
+      const rawRest = parsedStart.rest.replace(/^\*{1,2}/, '').trim();
       const { cleanPrompt: rest, forcedType } = stripK12Tags(rawRest);
 
       if (forcedType === 'short_answer') {
@@ -814,12 +1117,14 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         appendImagesToQuestion(currentQ, para.images);
       }
       inExplanation = false;
+      awaitingInlineAnswer = false;
       lastTarget = 'prompt';
+      lastPromptLineEndedWithColon = /:\s*$/.test(rest);
 
-      // Check if options are inline right on the question line
-      if (rest && forcedType !== 'short_answer') {
-        const inlineOpts = splitInlineMcqOptions(rest);
-        if (inlineOpts.length >= 2) {
+      // Check if options are inline right on the question line (supports 2+ options OR "Câu 1: ...? A. ...")
+      if (rest && forcedType !== 'short_answer' && currentSectionType !== 'true_false') {
+        const inlineOpts = splitInlineMcqOptions(rest, { allowSingleAtEnd: true });
+        if (inlineOpts.length >= 2 || (inlineOpts.length === 1 && inlineOpts[0].label === 'A' && inlineOpts[0].startIdx > 0)) {
           currentQ.prompt = rest.slice(0, inlineOpts[0].startIdx).trim();
           const offsetInPara = para.text.indexOf(rest);
           for (const opt of inlineOpts) {
@@ -857,6 +1162,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
             }
           }
           lastTarget = 'option';
+          lastPromptLineEndedWithColon = false;
         }
       }
       continue;
@@ -897,12 +1203,13 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       continue;
     }
 
-    // 4. Check Inline Answer Line ("Đáp án: B", "Chọn C", "Đáp án: -125", "Đáp án: 3,5")
-    const ansMatch = rawLine.match(inlineAnswerRegex);
-    if (ansMatch && rawLine.length <= 80 && !inExplanation) {
-      const val = ansMatch[1].trim();
+    // 4. Check Standalone "Đáp án:" header followed by the answer on the next line, OR inline "Đáp án: B"
+    const applyAnswerValue = (valRaw: string): boolean => {
+      const val = valRaw.replace(/\*{1,2}$/, '').trim();
       const singleLetter = val.match(/^([A-F])(?:\s|\.|\)|$)/i);
-      const tfMatches = Array.from(val.matchAll(/([abcd])\s*[:\-\)\s]\s*(Đ|D|S|Đúng|Sai|True|False|T|F)/gi));
+      const tfMatches = Array.from(
+        val.matchAll(/([abcd])\s*[:\-\)\s]\s*(Đ|D|S|Đúng|Sai|True|False|T|F)/gi)
+      );
 
       if (tfMatches.length >= 2) {
         tfMatches.forEach((tm) => {
@@ -911,19 +1218,39 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
             item.correct = /^[đdt]/i.test(tm[2]);
           }
         });
-        currentQ.type = 'true_false';
-        currentQ.detectedBy = 'answer_key';
-        continue;
-      } else if (singleLetter && currentQ.options.length >= 2) {
-        currentQ.correctOption = singleLetter[1].toUpperCase();
-        currentQ.detectedBy = 'answer_key';
+        currentQ!.type = 'true_false';
+        currentQ!.detectedBy = 'answer_key';
+        return true;
+      } else if (singleLetter && currentQ!.options.length >= 2) {
+        currentQ!.correctOption = singleLetter[1].toUpperCase();
+        currentQ!.detectedBy = 'answer_key';
         formatNotes.add('Đã nhận diện dòng "Đáp án:"');
-        continue;
-      } else if (currentQ.options.length === 0 && currentQ.tfItems.length === 0 && val.length <= 40) {
-        currentQ.type = 'short_answer';
-        currentQ.shortAnswer = val;
-        currentQ.detectedBy = 'answer_key';
+        return true;
+      } else if (currentQ!.options.length === 0 && currentQ!.tfItems.length === 0 && val.length > 0 && val.length <= 40) {
+        currentQ!.type = 'short_answer';
+        currentQ!.shortAnswer = val;
+        currentQ!.detectedBy = 'answer_key';
         formatNotes.add('Đã nhận diện câu trả lời ngắn');
+        return true;
+      }
+      return false;
+    };
+
+    if (awaitingInlineAnswer && !inExplanation) {
+      awaitingInlineAnswer = false;
+      if (applyAnswerValue(rawLine)) {
+        continue;
+      }
+    }
+
+    if (!inExplanation && standaloneAnswerHeaderRegex.test(rawLine)) {
+      awaitingInlineAnswer = true;
+      continue;
+    }
+
+    const ansMatch = rawLine.match(inlineAnswerRegex);
+    if (ansMatch && rawLine.length <= 80 && !inExplanation) {
+      if (applyAnswerValue(ansMatch[1] || ansMatch[2] || '')) {
         continue;
       }
     }
@@ -933,41 +1260,62 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       continue;
     }
 
-    // 5. Check True/False items ("a) ...", "b) ...", "*c) ...")
-    const tfMatch = rawLine.match(tfStartRegex);
-    if (tfMatch && (currentQ.options.length === 0 || currentSectionType === 'true_false')) {
-      const hasStar = tfMatch[1] === '*';
-      const label = tfMatch[2].toLowerCase();
-      let content = tfMatch[3].trim();
-      let correct: boolean | null = hasStar ? true : null;
+    // 5. Check True/False items ("a) ...", "b) ...", "*c) ...", including inline "a) ... b) ... c) ... d) ...")
+    if (currentQ.options.length === 0 || currentSectionType === 'true_false') {
+      const tfInline = splitInlineTfItems(para.text);
+      if (tfInline.length > 0) {
+        let addedAnyTf = false;
+        for (const tfItem of tfInline) {
+          let content = tfItem.content;
+          let correct: boolean | null = tfItem.hasAsterisk ? true : null;
 
-      // Support trailing marker: "a) Nội dung (Đ)" or "[Đúng]" or "(S)"
-      const trailingTf = content.match(/\s*[\(\[]\s*(Đ|Đúng|True|S|Sai|False)\s*[\)\]]\s*$/i);
-      if (trailingTf) {
-        correct = /^[đt]/i.test(trailingTf[1]);
-        content = content.slice(0, trailingTf.index).trim();
-      } else {
-        // Detect formatting in Word docx
-        const style = detectStyleAtCharRange(para.runs, 0, Math.min(4, para.text.length));
-        if (style.underline || style.isRedOrAccent || style.highlighted) {
-          correct = true;
-          formatNotes.add('Đã nhận diện ý Đúng qua định dạng Word');
-        }
-      }
+          const trailingTf = content.match(/\s*[\(\[]\s*(Đ|Đúng|True|S|Sai|False)\s*[\)\]]\s*$/i);
+          if (trailingTf) {
+            correct = /^[đt]/i.test(trailingTf[1]);
+            content = content.slice(0, trailingTf.index).trim();
+          } else {
+            const style = detectStyleAtCharRange(
+              para.runs,
+              tfItem.startIdx,
+              Math.min(tfItem.startIdx + 4, para.text.length)
+            );
+            if (style.underline || style.isRedOrAccent || style.highlighted) {
+              correct = true;
+              formatNotes.add('Đã nhận diện ý Đúng qua định dạng Word');
+            }
+          }
 
-      if (TF_LABELS.includes(label)) {
-        currentQ.type = 'true_false';
-        currentQ.tfItems.push({ label, text: content, correct });
-        if (hasImages) {
-          appendImagesToQuestion(currentQ, para.images);
+          if (TF_LABELS.includes(tfItem.label)) {
+            currentQ.type = 'true_false';
+            const existingIdx = currentQ.tfItems.findIndex((it) => it.label === tfItem.label);
+            const nextObj: TrueFalseItem = { label: tfItem.label, text: content, correct };
+            if (existingIdx >= 0) {
+              currentQ.tfItems[existingIdx] = nextObj;
+            } else {
+              currentQ.tfItems.push(nextObj);
+            }
+            addedAnyTf = true;
+          }
         }
-        lastTarget = 'tf';
-        continue;
+        if (addedAnyTf) {
+          if (hasImages) appendImagesToQuestion(currentQ, para.images);
+          lastTarget = 'tf';
+          lastPromptLineEndedWithColon = false;
+          continue;
+        }
       }
     }
 
-    // 6. Check MCQ Options ("A. ...", "B. ...", "*C. ...")
-    const opts = splitInlineMcqOptions(para.text);
+    // 6. Check MCQ Options ("A. ...", "B. ...", "*C. ...", including glued inline options)
+    const lastOptLabel =
+      currentQ.options.length > 0
+        ? currentQ.options[currentQ.options.length - 1].label
+        : null;
+    const expectedNextLabel = lastOptLabel
+      ? OPTION_LABELS[OPTION_LABELS.indexOf(lastOptLabel) + 1]
+      : undefined;
+
+    const opts = splitInlineMcqOptions(para.text, { expectedNextLabel });
     if (opts.length > 0 && currentQ.tfItems.length === 0 && currentQ.type !== 'short_answer') {
       for (const opt of opts) {
         const existingIdx = currentQ.options.findIndex((o) => o.label === opt.label);
@@ -1010,6 +1358,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         appendImagesToQuestion(currentQ, para.images);
       }
       lastTarget = 'option';
+      lastPromptLineEndedWithColon = false;
       continue;
     }
 
@@ -1030,6 +1379,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       if (hasImages) appendImagesToQuestion(currentQ, para.images);
     } else {
       currentQ.prompt = currentQ.prompt ? `${currentQ.prompt}\n${rawLine}` : rawLine;
+      lastPromptLineEndedWithColon = /:\s*$/.test(rawLine);
       if (hasImages) {
         appendImagesToQuestion(currentQ, para.images);
       }
