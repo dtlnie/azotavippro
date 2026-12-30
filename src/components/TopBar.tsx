@@ -39,12 +39,12 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)]">
-      <div className="max-w-[1280px] h-[58px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-6">
+      <div className="max-w-[1280px] h-[50px] sm:h-[58px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
         {/* Zone 1: Clean single-line brand wordmark */}
         <button
           type="button"
           onClick={() => onNavigate('library')}
-          className="text-[19px] font-extrabold tracking-[-0.025em] text-[var(--text-primary)] whitespace-nowrap shrink-0 hover:opacity-80 transition-opacity"
+          className="text-[16px] sm:text-[19px] font-extrabold tracking-[-0.025em] text-[var(--text-primary)] whitespace-nowrap shrink-0 hover:opacity-80 transition-opacity"
         >
           Azota<span className="text-[var(--accent)]">VipPro</span>
         </button>
@@ -82,13 +82,13 @@ export function TopBar({
         </nav>
 
         {/* Zone 3: Celestial theme switch + primary action */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />
           {isAdmin ? (
             <button
               type="button"
               onClick={onAdminSignOut}
-              className="px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap shrink-0"
+              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[9px] sm:rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap shrink-0"
             >
               Đăng xuất
             </button>
@@ -96,7 +96,7 @@ export function TopBar({
             <button
               type="button"
               onClick={onChangeStudentName}
-              className="px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap shrink-0"
+              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[9px] sm:rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap shrink-0"
             >
               Đổi tên
             </button>
@@ -121,7 +121,7 @@ export function TopBar({
               key={item.view}
               type="button"
               onClick={() => onNavigate(item.view)}
-              className={`flex-1 py-2.5 px-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex-1 py-2 px-1.5 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 active
                   ? 'text-[var(--accent)] border-[var(--accent)]'
                   : 'text-[var(--text-muted)] border-transparent'

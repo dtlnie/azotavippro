@@ -125,25 +125,25 @@ export function LibraryView({
   const draftExam = activeDraft ? visibleExams.find((e) => e.id === activeDraft.examId) : null;
 
   return (
-    <main className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-8 pb-16 animate-panel-enter">
+    <main className="max-w-[1280px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 pb-12 sm:pb-16 animate-panel-enter">
       {/* Header customized cleanly by role */}
-      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-7 border-b border-[var(--border-hairline)]">
+      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 sm:gap-6 pb-5 sm:pb-7 border-b border-[var(--border-hairline)]">
         <div className="max-w-2xl">
           {isAdmin ? (
             <>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)] text-balance">
+              <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)] text-balance">
                 Quản lý đề thi AzotaVipPro
               </h1>
-              <p className="mt-2 text-[15px] text-[var(--text-secondary)] leading-relaxed">
+              <p className="mt-1.5 sm:mt-2 text-xs sm:text-[15px] text-[var(--text-secondary)] leading-relaxed">
                 Bạn đang ở chế độ Quản trị viên. Tải file Word (.docx) hoặc dán văn bản để xuất bản đề cho học sinh làm bài.
               </p>
             </>
           ) : (
             <>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)] text-balance">
+              <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)] text-balance">
                 Xin chào, {student?.name || 'Thí sinh'}
               </h1>
-              <p className="mt-2 text-[15px] text-[var(--text-secondary)] leading-relaxed">
+              <p className="mt-1.5 sm:mt-2 text-xs sm:text-[15px] text-[var(--text-secondary)] leading-relaxed">
                 {student?.className ? `Lớp ${student.className} · ` : ''}Chọn một đề thi bên dưới để bắt đầu làm bài ngay.
               </p>
             </>
@@ -227,41 +227,41 @@ export function LibraryView({
       ) : null}
 
       {/* Inline summary strip */}
-      <section className="mt-6 grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="jf-card px-5 py-4">
-          <p className="text-xs font-medium text-[var(--text-muted)]">
+      <section className="mt-4 sm:mt-6 grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="jf-card px-3.5 py-2.5 sm:px-5 sm:py-4">
+          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-muted)]">
             {isAdmin ? 'Tổng số đề' : 'Đề đang mở'}
           </p>
-          <p className="mt-1.5 text-2xl font-bold text-[var(--text-primary)] font-mono tabular-nums">
+          <p className="mt-1 sm:mt-1.5 text-lg sm:text-2xl font-bold text-[var(--text-primary)] font-mono tabular-nums">
             {summary.totalExams}
           </p>
         </div>
-        <div className="jf-card px-5 py-4">
-          <p className="text-xs font-medium text-[var(--text-muted)]">
+        <div className="jf-card px-3.5 py-2.5 sm:px-5 sm:py-4">
+          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-muted)]">
             {isAdmin ? 'Đề đang công khai' : 'Tổng số câu hỏi'}
           </p>
-          <p className="mt-1.5 text-2xl font-bold text-[var(--text-primary)] font-mono tabular-nums">
+          <p className="mt-1 sm:mt-1.5 text-lg sm:text-2xl font-bold text-[var(--text-primary)] font-mono tabular-nums">
             {isAdmin ? summary.publishedCount : summary.totalQuestions}
           </p>
         </div>
-        <div className="jf-card px-5 py-4">
-          <p className="text-xs font-medium text-[var(--text-muted)]">
-            {isAdmin ? 'Tổng số câu hỏi' : 'Bài đã nộp trên máy'}
+        <div className="jf-card px-3.5 py-2.5 sm:px-5 sm:py-4">
+          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-muted)]">
+            {isAdmin ? 'Tổng số câu hỏi' : 'Bài đã nộp'}
           </p>
-          <p className="mt-1.5 text-2xl font-bold text-[var(--text-primary)] font-mono tabular-nums">
+          <p className="mt-1 sm:mt-1.5 text-lg sm:text-2xl font-bold text-[var(--text-primary)] font-mono tabular-nums">
             {isAdmin ? summary.totalQuestions : summary.totalAttempts}
           </p>
         </div>
-        <div className="jf-card px-5 py-4">
-          <p className="text-xs font-medium text-[var(--text-muted)]">Điểm trung bình</p>
-          <p className="mt-1.5 text-2xl font-bold text-[var(--accent)] font-mono tabular-nums">
+        <div className="jf-card px-3.5 py-2.5 sm:px-5 sm:py-4">
+          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-muted)]">Điểm trung bình</p>
+          <p className="mt-1 sm:mt-1.5 text-lg sm:text-2xl font-bold text-[var(--accent)] font-mono tabular-nums">
             {summary.avgScore !== null ? `${summary.avgScore.toFixed(2)}` : '—'}
           </p>
         </div>
       </section>
 
       {/* Search & filter bar */}
-      <section className="mt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <section className="mt-5 sm:mt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
         <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -344,7 +344,7 @@ export function LibraryView({
           ) : null}
         </section>
       ) : (
-        <section className="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <section className="mt-4 sm:mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
           {filteredExams.map((exam) => {
             const st = statsByExam[exam.id];
             const mcqCount = exam.questions.filter((q) => q.type === 'mcq').length;
@@ -359,7 +359,7 @@ export function LibraryView({
             return (
               <article
                 key={exam.id}
-                className={`jf-card p-5 flex flex-col justify-between transition-[border-color] duration-150 ${
+                className={`jf-card p-3.5 sm:p-5 flex flex-col justify-between transition-[border-color] duration-150 ${
                   !published && isAdmin
                     ? 'border-[var(--amber)]/50'
                     : 'hover:border-[var(--border-strong)]'

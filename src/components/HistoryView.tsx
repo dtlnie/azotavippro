@@ -31,13 +31,13 @@ export function HistoryView({
   }, [attempts, modeFilter, query]);
 
   return (
-    <main className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-8 pb-16 animate-panel-enter">
-      <div className="pb-6 border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <main className="max-w-[1280px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 pb-12 sm:pb-16 animate-panel-enter">
+      <div className="pb-4 sm:pb-6 border-b border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-end justify-between gap-2 sm:gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
             Lịch sử làm bài
           </h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
+          <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)]">
             Xem lại điểm số, câu làm sai và lời giải chi tiết của các lần làm trước.
           </p>
         </div>

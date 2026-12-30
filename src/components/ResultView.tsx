@@ -121,18 +121,18 @@ export function ResultView({
   };
 
   return (
-    <main className="max-w-[1040px] mx-auto px-4 sm:px-6 pt-8 pb-16 animate-panel-enter">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div className="flex items-center gap-3">
+    <main className="max-w-[1040px] mx-auto px-3 sm:px-6 pt-4 sm:pt-8 pb-12 sm:pb-16 animate-panel-enter">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 mb-4 sm:mb-5">
+        <div className="flex items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onBackToLibrary}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-subtle)] transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[9px] sm:rounded-[10px] hover:bg-[var(--bg-subtle)] transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Về chọn đề
           </button>
-          <span className="text-xs text-[var(--text-muted)]">
+          <span className="text-[11px] sm:text-xs text-[var(--text-muted)]">
             {formatVietnameseDate(attempt.finishedAt)} ·{' '}
             {attempt.mode === 'exam' ? 'Thi thật' : 'Luyện tập'}
           </span>
@@ -143,17 +143,17 @@ export function ResultView({
           onClick={() =>
             feedbackSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
           }
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--accent)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 rounded-[10px] hover:opacity-85 transition-opacity whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-[var(--accent)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 rounded-[9px] sm:rounded-[10px] hover:opacity-85 transition-opacity whitespace-nowrap"
         >
           <MessageSquareText className="w-3.5 h-3.5" />
-          Gửi thư góp ý Admin
+          Góp ý Admin
         </button>
       </div>
 
       {/* Score Summary Hero */}
-      <section className="jf-card p-6 sm:p-8 flex flex-col md:flex-row items-center gap-8">
-        <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
-          <svg className="w-32 h-32 -rotate-90" viewBox="0 0 112 112">
+      <section className="jf-card p-4 sm:p-8 flex flex-col md:flex-row items-center gap-4 sm:gap-8">
+        <div className="relative w-24 h-24 sm:w-32 sm:h-32 shrink-0 flex items-center justify-center">
+          <svg className="w-24 h-24 sm:w-32 sm:h-32 -rotate-90" viewBox="0 0 112 112">
             <circle
               cx="56"
               cy="56"
@@ -178,57 +178,57 @@ export function ResultView({
             />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className="text-3xl font-extrabold font-mono text-[var(--text-primary)] tabular-nums leading-none">
+            <span className="text-2xl sm:text-3xl font-extrabold font-mono text-[var(--text-primary)] tabular-nums leading-none">
               {attempt.score.toFixed(2)}
             </span>
-            <span className="mt-1 text-xs font-mono text-[var(--text-muted)] tabular-nums">
+            <span className="mt-0.5 sm:mt-1 text-[10px] sm:text-xs font-mono text-[var(--text-muted)] tabular-nums">
               / {attempt.maxScore} điểm
             </span>
           </div>
         </div>
 
-        <div className="flex-1 text-center md:text-left min-w-0">
-          <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] text-balance">
+        <div className="flex-1 text-center md:text-left min-w-0 w-full">
+          <h1 className="text-lg sm:text-2xl font-extrabold text-[var(--text-primary)] text-balance">
             {attempt.examTitle}
           </h1>
-          <p className="mt-1.5 text-sm font-semibold text-[var(--text-secondary)]">
+          <p className="mt-1 sm:mt-1.5 text-xs sm:text-sm font-semibold text-[var(--text-secondary)]">
             Thí sinh: {attempt.studentName || studentName}
             {(attempt.studentClass || studentClass) ? ` (${attempt.studentClass || studentClass})` : ''}{' '}
-            · Xếp loại: {ratingLabel} ·{' '}
+            · {ratingLabel} ·{' '}
             <span className="font-mono tabular-nums">{formatDuration(attempt.durationSeconds)}</span>
           </p>
 
-          <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-left">
-            <div className="bg-[var(--success-soft)] border border-[var(--success)]/30 rounded-[10px] px-3.5 py-2.5">
-              <p className="text-xs text-[var(--success)] font-medium flex items-center gap-1">
+          <div className="mt-4 sm:mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 text-left">
+            <div className="bg-[var(--success-soft)] border border-[var(--success)]/30 rounded-[10px] px-3 py-2 sm:px-3.5 sm:py-2.5">
+              <p className="text-[11px] sm:text-xs text-[var(--success)] font-medium flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 Đúng
               </p>
-              <p className="mt-1 text-xl font-bold font-mono text-[var(--success)] tabular-nums">
+              <p className="mt-0.5 sm:mt-1 text-lg sm:text-xl font-bold font-mono text-[var(--success)] tabular-nums">
                 {attempt.correctCount}
               </p>
             </div>
-            <div className="bg-[var(--danger-soft)] border border-[var(--danger)]/30 rounded-[10px] px-3.5 py-2.5">
-              <p className="text-xs text-[var(--danger)] font-medium flex items-center gap-1">
+            <div className="bg-[var(--danger-soft)] border border-[var(--danger)]/30 rounded-[10px] px-3 py-2 sm:px-3.5 sm:py-2.5">
+              <p className="text-[11px] sm:text-xs text-[var(--danger)] font-medium flex items-center gap-1">
                 <XCircle className="w-3.5 h-3.5" />
                 Sai
               </p>
-              <p className="mt-1 text-xl font-bold font-mono text-[var(--danger)] tabular-nums">
+              <p className="mt-0.5 sm:mt-1 text-lg sm:text-xl font-bold font-mono text-[var(--danger)] tabular-nums">
                 {attempt.wrongCount + attempt.partialCount}
               </p>
             </div>
-            <div className="bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] px-3.5 py-2.5">
-              <p className="text-xs text-[var(--text-muted)] font-medium flex items-center gap-1">
+            <div className="bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] px-3 py-2 sm:px-3.5 sm:py-2.5">
+              <p className="text-[11px] sm:text-xs text-[var(--text-muted)] font-medium flex items-center gap-1">
                 <MinusCircle className="w-3.5 h-3.5" />
                 Chưa làm
               </p>
-              <p className="mt-1 text-xl font-bold font-mono text-[var(--text-primary)] tabular-nums">
+              <p className="mt-0.5 sm:mt-1 text-lg sm:text-xl font-bold font-mono text-[var(--text-primary)] tabular-nums">
                 {attempt.unansweredCount}
               </p>
             </div>
-            <div className="bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] px-3.5 py-2.5">
-              <p className="text-xs text-[var(--text-muted)] font-medium">Chính xác</p>
-              <p className="mt-1 text-xl font-bold font-mono text-[var(--accent)] tabular-nums">
+            <div className="bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] px-3 py-2 sm:px-3.5 sm:py-2.5">
+              <p className="text-[11px] sm:text-xs text-[var(--text-muted)] font-medium">Chính xác</p>
+              <p className="mt-0.5 sm:mt-1 text-lg sm:text-xl font-bold font-mono text-[var(--accent)] tabular-nums">
                 {pct.toFixed(0)}%
               </p>
             </div>
@@ -257,7 +257,7 @@ export function ResultView({
       </section>
 
       {/* Post-exam Feedback Letter Form to Admin */}
-      <section ref={feedbackSectionRef} className="mt-6 jf-card p-6">
+      <section ref={feedbackSectionRef} className="mt-4 sm:mt-6 jf-card p-4 sm:p-6">
         <div className="flex items-start gap-3">
           <MessageSquareText className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
@@ -337,9 +337,9 @@ export function ResultView({
       </section>
 
       {/* Review Filter Bar */}
-      <section className="mt-8 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-bold text-[var(--text-primary)]">Chi tiết bài làm</h2>
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px]">
+      <section className="mt-6 sm:mt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+        <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">Chi tiết bài làm</h2>
+        <div className="flex items-center gap-1 p-1 bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] overflow-x-auto max-w-full">
           {(
             [
               { id: 'all', label: `Tất cả (${attempt.totalQuestions})` },
@@ -356,7 +356,7 @@ export function ResultView({
               key={item.id}
               type="button"
               onClick={() => setFilter(item.id)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-[8px] transition-colors whitespace-nowrap tabular-nums ${
+              className={`px-2.5 py-1.5 sm:px-3 text-[11px] sm:text-xs font-semibold rounded-[8px] transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                 filter === item.id
                   ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -389,7 +389,7 @@ export function ResultView({
             const StatusIcon = statusBadge.Icon;
 
             return (
-              <article key={q.id} className="q-card-contain jf-card p-5">
+              <article key={q.id} className="q-card-contain jf-card p-3.5 sm:p-5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs">
                     <span className="font-mono font-bold text-[var(--accent)] tabular-nums text-sm">

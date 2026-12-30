@@ -101,13 +101,13 @@ const ExamTimer = memo(function ExamTimer({
 
   return (
     <div
-      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border font-mono text-sm font-bold tabular-nums shrink-0 ${
+      className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-3 sm:py-1.5 rounded-[8px] sm:rounded-[10px] border font-mono text-xs sm:text-sm font-bold tabular-nums shrink-0 ${
         urgent
           ? 'bg-[var(--danger-soft)] border-[var(--danger)]/35 text-[var(--danger)]'
           : 'bg-[var(--bg-subtle)] border-[var(--border-hairline)] text-[var(--text-primary)]'
       }`}
     >
-      <Clock className="w-4 h-4 shrink-0" />
+      <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
       <span>{formatDuration(seconds)}</span>
     </div>
   );
@@ -150,7 +150,7 @@ const PaletteCell = memo(function PaletteCell({
       type="button"
       onClick={() => onJump(index, questionId)}
       aria-label={`Câu ${index + 1}${isAnswered ? ' đã trả lời' : ''}${isFlagged ? ' đã đánh dấu' : ''}`}
-      className={`relative h-9 rounded-[10px] border text-xs font-mono font-bold tabular-nums transition-[transform,background-color,border-color] duration-100 active:scale-[0.93] ${styleClass} ${
+      className={`relative h-8 sm:h-9 rounded-[8px] sm:rounded-[10px] border text-[11px] sm:text-xs font-mono font-bold tabular-nums transition-[transform,background-color,border-color] duration-100 active:scale-[0.93] ${styleClass} ${
         isCurrent ? 'ring-2 ring-offset-1 ring-offset-[var(--bg-surface)] ring-[var(--accent)]/60' : ''
       }`}
     >
@@ -216,9 +216,17 @@ const QuestionCard = memo(function QuestionCard({
   }, [question.options, question.type, optionOrder]);
 
   const promptSize =
-    fontScale === 'sm' ? 'text-[14px]' : fontScale === 'lg' ? 'text-[18px]' : 'text-[15.5px]';
+    fontScale === 'sm'
+      ? 'text-[13px] sm:text-[14px]'
+      : fontScale === 'lg'
+        ? 'text-[16px] sm:text-[18px]'
+        : 'text-[14px] sm:text-[15.5px]';
   const optionSize =
-    fontScale === 'sm' ? 'text-[13.5px]' : fontScale === 'lg' ? 'text-[16.5px]' : 'text-[14.5px]';
+    fontScale === 'sm'
+      ? 'text-[12.5px] sm:text-[13.5px]'
+      : fontScale === 'lg'
+        ? 'text-[15px] sm:text-[16.5px]'
+        : 'text-[13.5px] sm:text-[14.5px]';
 
   const canReveal = mode === 'practice' && allowInstantCheck;
   const showFeedback = canReveal && revealed;
@@ -238,14 +246,14 @@ const QuestionCard = memo(function QuestionCard({
     <article
       id={`exam-q-${question.id}`}
       onClick={() => onFocusCard(displayIndex)}
-      className={`q-card-contain jf-card p-5 sm:p-6 transition-[border-color] duration-150 ${animClass} ${
+      className={`q-card-contain jf-card p-3.5 sm:p-6 transition-[border-color] duration-150 ${animClass} ${
         isActive ? 'border-[var(--accent)]/55' : ''
       }`}
     >
       {/* Card header */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-          <span className="font-mono font-bold text-[var(--accent)] tabular-nums text-sm">
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
+        <div className="flex flex-wrap items-center gap-x-1.5 sm:gap-x-2 gap-y-0.5 text-[11px] sm:text-xs">
+          <span className="font-mono font-bold text-[var(--accent)] tabular-nums text-[13px] sm:text-sm">
             Câu {displayIndex + 1}
           </span>
           <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
@@ -259,7 +267,7 @@ const QuestionCard = memo(function QuestionCard({
           {isFlagged ? (
             <>
               <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
-              <span className="text-[var(--amber)] font-semibold">Đã đánh dấu xem lại</span>
+              <span className="text-[var(--amber)] font-semibold">Cần xem lại</span>
             </>
           ) : null}
         </div>
@@ -270,19 +278,19 @@ const QuestionCard = memo(function QuestionCard({
             e.stopPropagation();
             onToggleFlag(question.id);
           }}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-[8px] sm:rounded-[10px] text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             isFlagged
               ? 'bg-[var(--amber-soft)] text-[var(--amber)] border border-[var(--amber)]/40'
               : 'text-[var(--text-muted)] hover:text-[var(--amber)] hover:bg-[var(--amber-soft)] border border-transparent'
           }`}
         >
-          <Flag className={`w-3.5 h-3.5 ${isFlagged ? 'fill-current' : ''}`} />
+          <Flag className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${isFlagged ? 'fill-current' : ''}`} />
           <span>{isFlagged ? 'Bỏ cờ' : 'Đánh dấu'}</span>
         </button>
       </div>
 
       {/* Prompt */}
-      <p className={`mt-3 ${promptSize} font-medium text-[var(--text-primary)] leading-relaxed whitespace-pre-line`}>
+      <p className={`mt-2 sm:mt-3 ${promptSize} font-medium text-[var(--text-primary)] leading-relaxed whitespace-pre-line`}>
         {question.prompt}
       </p>
 
@@ -296,7 +304,7 @@ const QuestionCard = memo(function QuestionCard({
         if (qImages.length === 0) return null;
         return (
           <div
-            className={`mt-4 grid gap-3 ${
+            className={`mt-3 sm:mt-4 grid gap-2 sm:gap-3 ${
               qImages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
             }`}
           >
@@ -306,7 +314,7 @@ const QuestionCard = memo(function QuestionCard({
                 src={src}
                 alt={`Minh họa câu ${displayIndex + 1}${qImages.length > 1 ? ` (${imgIdx + 1})` : ''}`}
                 referrerPolicy="no-referrer"
-                className="max-h-72 w-auto max-w-full rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white p-1"
+                className="max-h-56 sm:max-h-72 w-auto max-w-full rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white p-1"
               />
             ))}
           </div>
@@ -315,7 +323,7 @@ const QuestionCard = memo(function QuestionCard({
 
       {/* MCQ Options */}
       {question.type === 'mcq' ? (
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="mt-3.5 sm:mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5">
           {orderedOptions.map((opt, idx) => {
             const displayLetter = DISPLAY_LETTERS[idx] || opt.label;
             const isSelected = selectedMcq === opt.label;
@@ -349,15 +357,15 @@ const QuestionCard = memo(function QuestionCard({
                   e.stopPropagation();
                   onSelectMcq(question.id, opt.label);
                 }}
-                className={`group w-full min-h-[48px] px-3.5 py-3 rounded-[12px] border text-left flex items-start gap-3 transition-[background-color,border-color,transform] duration-100 active:scale-[0.985] ${cardStyle}`}
+                className={`group w-full min-h-[42px] sm:min-h-[48px] px-2.5 py-2 sm:px-3.5 sm:py-3 rounded-[10px] sm:rounded-[12px] border text-left flex items-start gap-2.5 sm:gap-3 transition-[background-color,border-color,transform] duration-100 active:scale-[0.985] ${cardStyle}`}
               >
                 <span
-                  className={`mt-0.5 w-7 h-7 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 transition-colors ${circleStyle}`}
+                  className={`mt-0.5 w-6 h-6 sm:w-7 sm:h-7 rounded-full font-mono text-[11px] sm:text-xs font-bold flex items-center justify-center shrink-0 transition-colors ${circleStyle}`}
                 >
                   {showFeedback && isCorrectOpt ? (
-                    <Check className="w-3.5 h-3.5" />
+                    <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                   ) : showFeedback && isSelected && !isCorrectOpt ? (
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                   ) : (
                     displayLetter
                   )}
@@ -381,7 +389,7 @@ const QuestionCard = memo(function QuestionCard({
 
       {/* True / False GDPT 2018 */}
       {question.type === 'true_false' ? (
-        <div className="mt-5 border border-[var(--border-hairline)] rounded-[12px] divide-y divide-[var(--border-hairline)] overflow-hidden">
+        <div className="mt-3.5 sm:mt-5 border border-[var(--border-hairline)] rounded-[10px] sm:rounded-[12px] divide-y divide-[var(--border-hairline)] overflow-hidden">
           {question.tfItems.map((item) => {
             const picked = selectedTfMap[item.label];
             const isCorrect =
@@ -392,7 +400,7 @@ const QuestionCard = memo(function QuestionCard({
             return (
               <div
                 key={item.label}
-                className={`px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                className={`px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 ${
                   isCorrect === true
                     ? 'bg-[var(--success-soft)]'
                     : isCorrect === false
@@ -401,7 +409,7 @@ const QuestionCard = memo(function QuestionCard({
                 }`}
               >
                 <p className={`flex-1 min-w-0 ${optionSize} text-[var(--text-secondary)] leading-snug`}>
-                  <span className="font-mono font-bold mr-2 text-[var(--text-primary)]">{item.label})</span>
+                  <span className="font-mono font-bold mr-1.5 sm:mr-2 text-[var(--text-primary)]">{item.label})</span>
                   {item.text}
                   {showFeedback && item.correct !== null ? (
                     <span
@@ -425,7 +433,7 @@ const QuestionCard = memo(function QuestionCard({
                       e.stopPropagation();
                       onSelectTf(question.id, item.label, true);
                     }}
-                    className={`min-w-[68px] py-1.5 px-3 rounded-[9px] text-xs font-semibold border transition-colors ${
+                    className={`min-w-[60px] sm:min-w-[68px] py-1.5 px-2.5 sm:px-3 rounded-[8px] sm:rounded-[9px] text-[11px] sm:text-xs font-semibold border transition-colors ${
                       picked === true
                         ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                         : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
@@ -439,7 +447,7 @@ const QuestionCard = memo(function QuestionCard({
                       e.stopPropagation();
                       onSelectTf(question.id, item.label, false);
                     }}
-                    className={`min-w-[68px] py-1.5 px-3 rounded-[9px] text-xs font-semibold border transition-colors ${
+                    className={`min-w-[60px] sm:min-w-[68px] py-1.5 px-2.5 sm:px-3 rounded-[8px] sm:rounded-[9px] text-[11px] sm:text-xs font-semibold border transition-colors ${
                       picked === false
                         ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                         : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
@@ -463,13 +471,13 @@ const QuestionCard = memo(function QuestionCard({
           const chars = shortVal.slice(0, 4).split('');
 
           return (
-            <div className="mt-5 p-4 rounded-[12px] bg-[var(--bg-subtle)]/70 border border-[var(--border-hairline)]">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <span className="text-xs font-bold text-[var(--text-primary)]">
+            <div className="mt-3.5 sm:mt-5 p-3 sm:p-4 rounded-[10px] sm:rounded-[12px] bg-[var(--bg-subtle)]/70 border border-[var(--border-hairline)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 sm:mb-3">
+                <span className="text-[11px] sm:text-xs font-bold text-[var(--text-primary)]">
                   Trả lời ngắn
                   {isStrictShort4 ? (
                     <span className="ml-1.5 font-normal text-[var(--text-muted)]">
-                      (tối đa 4 ký tự · kiểu K12Online)
+                      (tối đa 4 ký tự · K12Online)
                     </span>
                   ) : null}
                 </span>
@@ -480,7 +488,7 @@ const QuestionCard = memo(function QuestionCard({
                 ) : null}
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3.5">
                 {isStrictShort4 ? (
                   <div
                     className="inline-flex items-center gap-1.5 shrink-0"
@@ -491,7 +499,7 @@ const QuestionCard = memo(function QuestionCard({
                       return (
                         <div
                           key={slot}
-                          className={`w-11 h-12 rounded-[10px] border-2 font-mono text-lg font-extrabold flex items-center justify-center transition-colors ${
+                          className={`w-10 h-11 sm:w-11 sm:h-12 rounded-[9px] sm:rounded-[10px] border-2 font-mono text-base sm:text-lg font-extrabold flex items-center justify-center transition-colors ${
                             showFeedback
                               ? ch
                                 ? 'bg-[var(--bg-surface)] border-[var(--accent)] text-[var(--text-primary)]'
@@ -522,8 +530,8 @@ const QuestionCard = memo(function QuestionCard({
                       onChangeShort(question.id, next);
                     }}
                     placeholder={isStrictShort4 ? 'VD: -5 hoặc 3,5' : 'Nhập đáp án ngắn của bạn...'}
-                    className={`jf-input h-12 px-4 text-sm font-mono font-bold bg-[var(--bg-surface)] ${
-                      isStrictShort4 ? 'w-full sm:w-44' : 'w-full sm:w-80'
+                    className={`jf-input h-10 sm:h-12 px-3 sm:px-4 text-sm font-mono font-bold bg-[var(--bg-surface)] ${
+                      isStrictShort4 ? 'w-36 sm:w-44' : 'w-full sm:w-80'
                     }`}
                   />
 
@@ -538,7 +546,7 @@ const QuestionCard = memo(function QuestionCard({
                           }
                         }}
                         title="Thêm dấu âm"
-                        className="h-9 w-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                        className="h-8 w-8 sm:h-9 sm:w-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                       >
                         −
                       </button>
@@ -551,7 +559,7 @@ const QuestionCard = memo(function QuestionCard({
                           }
                         }}
                         title="Thêm dấu phẩy thập phân"
-                        className="h-9 w-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                        className="h-8 w-8 sm:h-9 sm:w-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                       >
                         ,
                       </button>
@@ -562,7 +570,7 @@ const QuestionCard = memo(function QuestionCard({
                             e.stopPropagation();
                             onChangeShort(question.id, '');
                           }}
-                          className="h-9 px-2.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors"
+                          className="h-8 sm:h-9 px-2.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors"
                         >
                           Xóa
                         </button>
@@ -654,6 +662,7 @@ export function ExamRunner({
   const [layoutMode, setLayoutMode] = useState<'all' | 'single'>(() => loadRunnerLayout());
   const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>(() => loadFontScale());
   const [paletteFilter, setPaletteFilter] = useState<'all' | 'unanswered' | 'flagged'>('all');
+  const [reviewFlaggedOnly, setReviewFlaggedOnly] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Set<string>>(() => new Set());
   const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
@@ -765,6 +774,46 @@ export function ExamRunner({
     });
   }, []);
 
+  const flaggedEntries = useMemo(
+    () =>
+      orderedQuestions
+        .map((q, idx) => ({ q, idx }))
+        .filter(({ q }) => flaggedSet.has(q.id)),
+    [orderedQuestions, flaggedSet]
+  );
+
+  const handleEnterFlaggedReview = useCallback(() => {
+    if (flaggedEntries.length === 0) {
+      setPaletteFilter('flagged');
+      setMobilePaletteOpen(true);
+      return;
+    }
+    setReviewFlaggedOnly(true);
+    setPaletteFilter('flagged');
+    setMobilePaletteOpen(false);
+    const first = flaggedEntries[0];
+    setAnimDirection(first.idx >= currentIndex ? 'next' : 'prev');
+    setCurrentIndex(first.idx);
+    if (layoutMode === 'all') {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    }
+  }, [currentIndex, flaggedEntries, layoutMode]);
+
+  const handleExitFlaggedReview = useCallback(() => {
+    setReviewFlaggedOnly(false);
+    setPaletteFilter('all');
+  }, []);
+
+  const handleToggleFlaggedReview = useCallback(() => {
+    if (reviewFlaggedOnly) {
+      handleExitFlaggedReview();
+    } else {
+      handleEnterFlaggedReview();
+    }
+  }, [handleEnterFlaggedReview, handleExitFlaggedReview, reviewFlaggedOnly]);
+
   const handleJump = useCallback(
     (index: number, questionId: string) => {
       setAnimDirection(index >= currentIndex ? 'next' : 'prev');
@@ -802,14 +851,25 @@ export function ExamRunner({
       const currentQ = orderedQuestions[currentIndex];
       if (!currentQ) return;
 
+      const navList =
+        reviewFlaggedOnly && flaggedEntries.length > 0 ? flaggedEntries : null;
+
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        if (currentIndex < orderedQuestions.length - 1) {
+        if (navList) {
+          const pos = navList.findIndex((item) => item.idx === currentIndex);
+          const nextItem = navList[pos >= 0 && pos < navList.length - 1 ? pos + 1 : 0];
+          if (nextItem) handleJump(nextItem.idx, nextItem.q.id);
+        } else if (currentIndex < orderedQuestions.length - 1) {
           handleJump(currentIndex + 1, orderedQuestions[currentIndex + 1].id);
         }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        if (currentIndex > 0) {
+        if (navList) {
+          const pos = navList.findIndex((item) => item.idx === currentIndex);
+          const prevItem = navList[pos > 0 ? pos - 1 : navList.length - 1];
+          if (prevItem) handleJump(prevItem.idx, prevItem.q.id);
+        } else if (currentIndex > 0) {
           handleJump(currentIndex - 1, orderedQuestions[currentIndex - 1].id);
         }
       } else if (e.key.toLowerCase() === 'f') {
@@ -844,11 +904,13 @@ export function ExamRunner({
     confirmExitOpen,
     confirmSubmitOpen,
     currentIndex,
+    flaggedEntries,
     handleJump,
     handleSelectMcq,
     handleToggleFlag,
     initialDraft.optionOrders,
     orderedQuestions,
+    reviewFlaggedOnly,
   ]);
 
   const practiceStatuses = useMemo(() => {
@@ -881,6 +943,16 @@ export function ExamRunner({
       });
   }, [flaggedSet, isQuestionAnswered, orderedQuestions, paletteFilter]);
 
+  const visibleQuestionEntries = useMemo(() => {
+    if (reviewFlaggedOnly) return flaggedEntries;
+    return orderedQuestions.map((q, idx) => ({ q, idx }));
+  }, [flaggedEntries, orderedQuestions, reviewFlaggedOnly]);
+
+  const activeFlaggedPos = useMemo(
+    () => flaggedEntries.findIndex((item) => item.idx === currentIndex),
+    [currentIndex, flaggedEntries]
+  );
+
   const activeQuestion = orderedQuestions[currentIndex];
 
   const paletteContent = (
@@ -898,7 +970,7 @@ export function ExamRunner({
           [
             { id: 'all', label: 'Tất cả' },
             { id: 'unanswered', label: 'Chưa làm' },
-            { id: 'flagged', label: 'Đã cờ' },
+            { id: 'flagged', label: `Cờ (${flaggedSet.size})` },
           ] as const
         ).map((tab) => (
           <button
@@ -973,28 +1045,29 @@ export function ExamRunner({
     <div className="min-h-dvh flex flex-col">
       {/* Focused sticky exam top bar */}
       <header className="sticky top-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)]">
-        <div className="max-w-[1360px] h-16 mx-auto px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-[1360px] h-12 sm:h-16 mx-auto px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setConfirmExitOpen(true)}
               aria-label="Thoát phòng thi"
-              className="p-2 text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              className="p-1.5 sm:p-2 text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[8px] sm:rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate">
+              <h1 className="text-[13px] sm:text-base font-bold text-[var(--text-primary)] truncate">
                 {exam.title}
               </h1>
               <p className="text-xs text-[var(--text-muted)] tabular-nums hidden sm:block">
                 {mode === 'practice' ? 'Luyện tập' : 'Thi thật'} · Đã làm {answeredCount}/
                 {orderedQuestions.length} câu
+                {flaggedSet.size > 0 ? ` · ${flaggedSet.size} cờ` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <ExamTimer
               initialSeconds={initialDraft.remainingSeconds}
               mode={mode}
@@ -1007,9 +1080,9 @@ export function ExamRunner({
             <button
               type="button"
               onClick={() => setMobilePaletteOpen(true)}
-              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px]"
+              className="lg:hidden inline-flex items-center gap-1 px-2 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[8px] sm:rounded-[10px]"
             >
-              <ListChecks className="w-4 h-4" />
+              <ListChecks className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span className="font-mono tabular-nums">
                 {answeredCount}/{orderedQuestions.length}
               </span>
@@ -1035,40 +1108,63 @@ export function ExamRunner({
       </header>
 
       {/* Main split workspace */}
-      <div className="max-w-[1360px] w-full mx-auto px-4 sm:px-6 pt-5 pb-16 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="max-w-[1360px] w-full mx-auto px-2.5 sm:px-6 pt-3 sm:pt-5 pb-24 lg:pb-16 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-6 items-start">
         {/* Main Question Area */}
-        <main className="lg:col-span-9 flex flex-col gap-4 min-w-0">
-          {/* Toolbar: view switcher & font size */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1 p-1 bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px]">
+        <main className="lg:col-span-9 flex flex-col gap-3 sm:gap-4 min-w-0">
+          {/* Toolbar: view switcher, flagged review toggle & font size */}
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[9px] sm:rounded-[10px]">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchLayout('all')}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-[7px] sm:rounded-[8px] transition-colors whitespace-nowrap ${
+                    layoutMode === 'all'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <LayoutList className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  Tất cả
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchLayout('single')}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-[7px] sm:rounded-[8px] transition-colors whitespace-nowrap ${
+                    layoutMode === 'single'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Grid2x2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  Từng câu
+                </button>
+              </div>
+
               <button
                 type="button"
-                onClick={() => handleSwitchLayout('all')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-[8px] transition-colors whitespace-nowrap ${
-                  layoutMode === 'all'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                onClick={handleToggleFlaggedReview}
+                className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-[9px] sm:rounded-[10px] border transition-colors whitespace-nowrap tabular-nums ${
+                  reviewFlaggedOnly
+                    ? 'bg-amber-500 border-amber-500 text-white shadow-sm'
+                    : flaggedSet.size > 0
+                      ? 'bg-[var(--amber-soft)] border-[var(--amber)]/45 text-[var(--amber)] hover:opacity-90'
+                      : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--amber)]'
                 }`}
               >
-                <LayoutList className="w-3.5 h-3.5" />
-                Tất cả câu
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchLayout('single')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-[8px] transition-colors whitespace-nowrap ${
-                  layoutMode === 'single'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Grid2x2 className="w-3.5 h-3.5" />
-                Từng câu
+                <Flag
+                  className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${
+                    reviewFlaggedOnly || flaggedSet.size > 0 ? 'fill-current' : ''
+                  }`}
+                />
+                <span>
+                  Xem lại cờ ({flaggedSet.size})
+                </span>
               </button>
             </div>
 
-            <div className="flex items-center gap-1 text-xs font-semibold text-[var(--text-secondary)]">
-              <span className="mr-1 text-[var(--text-muted)]">Cỡ chữ:</span>
+            <div className="flex items-center gap-1 text-[11px] sm:text-xs font-semibold text-[var(--text-secondary)]">
+              <span className="mr-0.5 text-[var(--text-muted)] hidden sm:inline">Cỡ chữ:</span>
               {(
                 [
                   { id: 'sm', label: 'A-' },
@@ -1080,7 +1176,7 @@ export function ExamRunner({
                   key={s.id}
                   type="button"
                   onClick={() => handleFontScale(s.id)}
-                  className={`w-8 h-8 rounded-[8px] border transition-colors ${
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-[7px] sm:rounded-[8px] border transition-colors ${
                     fontScale === s.id
                       ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
                       : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -1092,58 +1188,119 @@ export function ExamRunner({
             </div>
           </div>
 
+          {/* Active flagged-review banner */}
+          {reviewFlaggedOnly ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-[10px] bg-[var(--amber-soft)] border border-[var(--amber)]/40 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--amber)]">
+                <Flag className="w-3.5 h-3.5 fill-current shrink-0" />
+                {flaggedEntries.length > 0
+                  ? `Đang xem lại ${flaggedEntries.length} câu đã đánh dấu cờ`
+                  : 'Bạn đã bỏ cờ hết các câu đánh dấu'}
+              </span>
+              <button
+                type="button"
+                onClick={handleExitFlaggedReview}
+                className="px-2.5 py-1 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--amber)]/35 text-[var(--text-primary)] font-semibold hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap"
+              >
+                Xem lại tất cả
+              </button>
+            </div>
+          ) : null}
+
           {layoutMode === 'all' ? (
-            <div className="space-y-4">
-              {orderedQuestions.map((q, idx) => {
-                const prevSection = idx > 0 ? orderedQuestions[idx - 1].section : undefined;
-                const showSectionHeader = q.section && q.section !== prevSection;
+            <div className="space-y-3 sm:space-y-4">
+              {visibleQuestionEntries.length === 0 ? (
+                <div className="jf-card p-6 text-center">
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">
+                    Không còn câu nào được đánh dấu cờ.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleExitFlaggedReview}
+                    className="mt-3 px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] hover:bg-[var(--accent-hover)] transition-colors"
+                  >
+                    Quay lại tất cả câu hỏi
+                  </button>
+                </div>
+              ) : (
+                visibleQuestionEntries.map(({ q, idx }, listIdx) => {
+                  const prevSection =
+                    listIdx > 0 ? visibleQuestionEntries[listIdx - 1].q.section : undefined;
+                  const showSectionHeader =
+                    !reviewFlaggedOnly && q.section && q.section !== prevSection;
 
-                return (
-                  <div key={q.id}>
-                    {showSectionHeader ? (
-                      <h2 className="mb-3 mt-2 text-sm font-bold text-[var(--text-secondary)] px-1">
-                        {q.section}
-                      </h2>
-                    ) : null}
-                    <QuestionCard
-                      question={q}
-                      displayIndex={idx}
-                      optionOrder={
-                        initialDraft.optionOrders[q.id] || q.options.map((o) => o.label)
-                      }
-                      answer={answers[q.id]}
-                      isFlagged={flaggedSet.has(q.id)}
-                      isActive={idx === currentIndex}
-                      mode={mode}
-                      allowInstantCheck={exam.settings.allowInstantCheck}
-                      revealed={revealedIds.has(q.id)}
-                      fontScale={fontScale}
-                      onSelectMcq={handleSelectMcq}
-                      onSelectTf={handleSelectTf}
-                      onChangeShort={handleChangeShort}
-                      onToggleFlag={handleToggleFlag}
-                      onToggleReveal={handleToggleReveal}
-                      onFocusCard={setCurrentIndex}
-                    />
-                  </div>
-                );
-              })}
+                  return (
+                    <div key={q.id}>
+                      {showSectionHeader ? (
+                        <h2 className="mb-2 sm:mb-3 mt-1.5 sm:mt-2 text-xs sm:text-sm font-bold text-[var(--text-secondary)] px-1">
+                          {q.section}
+                        </h2>
+                      ) : null}
+                      <QuestionCard
+                        question={q}
+                        displayIndex={idx}
+                        optionOrder={
+                          initialDraft.optionOrders[q.id] || q.options.map((o) => o.label)
+                        }
+                        answer={answers[q.id]}
+                        isFlagged={flaggedSet.has(q.id)}
+                        isActive={idx === currentIndex}
+                        mode={mode}
+                        allowInstantCheck={exam.settings.allowInstantCheck}
+                        revealed={revealedIds.has(q.id)}
+                        fontScale={fontScale}
+                        onSelectMcq={handleSelectMcq}
+                        onSelectTf={handleSelectTf}
+                        onChangeShort={handleChangeShort}
+                        onToggleFlag={handleToggleFlag}
+                        onToggleReveal={handleToggleReveal}
+                        onFocusCard={setCurrentIndex}
+                      />
+                    </div>
+                  );
+                })
+              )}
 
-              <div className="pt-4 flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => setConfirmSubmitOpen(true)}
-                  className="inline-flex items-center gap-2 px-8 py-3 text-sm font-bold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[12px] hover:bg-[var(--accent-hover)] active:scale-[0.98] transition-[background-color,transform]"
-                >
-                  <Send className="w-4 h-4" />
-                  Hoàn thành &amp; Nộp bài
-                </button>
-              </div>
+              {!reviewFlaggedOnly ? (
+                <div className="pt-3 sm:pt-4 flex flex-wrap items-center justify-center gap-2.5">
+                  {flaggedSet.size > 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleEnterFlaggedReview}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-[var(--amber)] bg-[var(--amber-soft)] border border-[var(--amber)]/45 rounded-[10px] sm:rounded-[12px] hover:opacity-90 transition-opacity"
+                    >
+                      <Flag className="w-4 h-4 fill-current" />
+                      Xem lại {flaggedSet.size} câu cờ
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSubmitOpen(true)}
+                    className="inline-flex items-center gap-2 px-6 sm:px-8 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] sm:rounded-[12px] hover:bg-[var(--accent-hover)] active:scale-[0.98] transition-[background-color,transform]"
+                  >
+                    <Send className="w-4 h-4" />
+                    Hoàn thành &amp; Nộp bài
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : reviewFlaggedOnly && flaggedEntries.length === 0 ? (
+            <div className="jf-card p-6 text-center">
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Không còn câu nào được đánh dấu cờ.
+              </p>
+              <button
+                type="button"
+                onClick={handleExitFlaggedReview}
+                className="mt-3 px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] hover:bg-[var(--accent-hover)] transition-colors"
+              >
+                Quay lại tất cả câu hỏi
+              </button>
             </div>
           ) : activeQuestion ? (
-            <div className="space-y-4">
+            <div className="space-y-3 sm:space-y-4">
               {activeQuestion.section ? (
-                <p className="text-xs font-semibold text-[var(--text-muted)] px-1">
+                <p className="text-[11px] sm:text-xs font-semibold text-[var(--text-muted)] px-1">
                   {activeQuestion.section}
                 </p>
               ) : null}
@@ -1171,46 +1328,72 @@ export function ExamRunner({
                 onFocusCard={setCurrentIndex}
               />
 
-              {/* Prev / Next Navigation */}
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <button
-                  type="button"
-                  disabled={currentIndex === 0}
-                  onClick={() =>
-                    handleJump(currentIndex - 1, orderedQuestions[currentIndex - 1].id)
+              {/* Prev / Next Navigation (respects flagged-review mode!) */}
+              {(() => {
+                const inFlagNav = reviewFlaggedOnly && flaggedEntries.length > 0;
+                const pos = inFlagNav ? (activeFlaggedPos >= 0 ? activeFlaggedPos : 0) : currentIndex;
+                const total = inFlagNav ? flaggedEntries.length : orderedQuestions.length;
+                const canPrev = pos > 0;
+                const canNext = pos < total - 1;
+
+                const goPrev = () => {
+                  if (!canPrev) return;
+                  if (inFlagNav) {
+                    const target = flaggedEntries[pos - 1];
+                    handleJump(target.idx, target.q.id);
+                  } else {
+                    handleJump(currentIndex - 1, orderedQuestions[currentIndex - 1].id);
                   }
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-subtle)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  Câu trước
-                </button>
+                };
 
-                <span className="text-xs font-mono font-semibold text-[var(--text-muted)] tabular-nums">
-                  {currentIndex + 1} / {orderedQuestions.length}
-                </span>
+                const goNext = () => {
+                  if (!canNext) return;
+                  if (inFlagNav) {
+                    const target = flaggedEntries[pos + 1];
+                    handleJump(target.idx, target.q.id);
+                  } else {
+                    handleJump(currentIndex + 1, orderedQuestions[currentIndex + 1].id);
+                  }
+                };
 
-                {currentIndex < orderedQuestions.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleJump(currentIndex + 1, orderedQuestions[currentIndex + 1].id)
-                    }
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] hover:bg-[var(--accent-hover)] active:scale-[0.98] transition-[background-color,transform]"
-                  >
-                    Câu tiếp
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmSubmitOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-white bg-emerald-600 rounded-[10px] hover:bg-emerald-700 active:scale-[0.98] transition-[background-color,transform]"
-                  >
-                    <Send className="w-4 h-4" />
-                    Nộp bài
-                  </button>
-                )}
-              </div>
+                return (
+                  <div className="flex items-center justify-between gap-2 sm:gap-3 pt-0.5 sm:pt-1">
+                    <button
+                      type="button"
+                      disabled={!canPrev}
+                      onClick={goPrev}
+                      className="inline-flex items-center gap-1 sm:gap-1.5 px-3 py-2 sm:px-4 sm:py-2.5 text-xs sm:text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[9px] sm:rounded-[10px] hover:bg-[var(--bg-subtle)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      {inFlagNav ? 'Cờ trước' : 'Câu trước'}
+                    </button>
+
+                    <span className="text-[11px] sm:text-xs font-mono font-semibold text-[var(--text-muted)] tabular-nums">
+                      {inFlagNav ? `Cờ ${pos + 1} / ${total}` : `${pos + 1} / ${total}`}
+                    </span>
+
+                    {canNext ? (
+                      <button
+                        type="button"
+                        onClick={goNext}
+                        className="inline-flex items-center gap-1 sm:gap-1.5 px-3 py-2 sm:px-4 sm:py-2.5 text-xs sm:text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[9px] sm:rounded-[10px] hover:bg-[var(--accent-hover)] active:scale-[0.98] transition-[background-color,transform]"
+                      >
+                        {inFlagNav ? 'Cờ tiếp' : 'Câu tiếp'}
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmSubmitOpen(true)}
+                        className="inline-flex items-center gap-1 sm:gap-1.5 px-3 py-2 sm:px-4 sm:py-2.5 text-xs sm:text-sm font-semibold text-white bg-emerald-600 rounded-[9px] sm:rounded-[10px] hover:bg-emerald-700 active:scale-[0.98] transition-[background-color,transform]"
+                      >
+                        <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        Nộp bài
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           ) : null}
         </main>
@@ -1221,6 +1404,53 @@ export function ExamRunner({
         </aside>
       </div>
 
+      {/* Compact Sticky Mobile Bottom Bar */}
+      <div className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] px-2.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        <div className="flex items-center gap-2 max-w-lg mx-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setPaletteFilter('all');
+              setMobilePaletteOpen(true);
+            }}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-[9px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] tabular-nums"
+          >
+            <ListChecks className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {answeredCount}/{orderedQuestions.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleFlaggedReview}
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-[9px] border text-xs font-semibold tabular-nums transition-colors ${
+              reviewFlaggedOnly
+                ? 'bg-amber-500 border-amber-500 text-white'
+                : flaggedSet.size > 0
+                  ? 'bg-[var(--amber-soft)] border-[var(--amber)]/45 text-[var(--amber)]'
+                  : 'bg-[var(--bg-subtle)] border-[var(--border-hairline)] text-[var(--text-muted)]'
+            }`}
+          >
+            <Flag
+              className={`w-3.5 h-3.5 shrink-0 ${
+                reviewFlaggedOnly || flaggedSet.size > 0 ? 'fill-current' : ''
+              }`}
+            />
+            <span>Cờ ({flaggedSet.size})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setConfirmSubmitOpen(true)}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-[9px] bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-bold active:scale-[0.98] transition-transform"
+          >
+            <Send className="w-3.5 h-3.5 shrink-0" />
+            <span>Nộp bài</span>
+          </button>
+        </div>
+      </div>
+
       {/* Mobile Palette Drawer */}
       {mobilePaletteOpen ? (
         <div
@@ -1228,7 +1458,7 @@ export function ExamRunner({
           onClick={() => setMobilePaletteOpen(false)}
         >
           <div
-            className="w-full max-w-xs bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] h-full p-5 shadow-xl flex flex-col animate-card-next"
+            className="w-[86vw] max-w-xs bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] h-full p-4 shadow-xl flex flex-col animate-card-next"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-end mb-2">
@@ -1263,19 +1493,35 @@ export function ExamRunner({
           finalizeSubmit();
         }}
       >
-        <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] p-3 tabular-nums">
-          <span className="inline-flex items-center gap-1 text-[var(--success)] font-semibold">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Đã làm: {answeredCount}
-          </span>
-          <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] font-semibold">
-            <XCircle className="w-3.5 h-3.5" />
-            Bỏ trống: {unansweredCount}
-          </span>
-          <span className="inline-flex items-center gap-1 text-[var(--amber)] font-semibold">
-            <Flag className="w-3.5 h-3.5" />
-            Cờ: {flaggedSet.size}
-          </span>
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] p-3 tabular-nums">
+            <span className="inline-flex items-center gap-1 text-[var(--success)] font-semibold">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Đã làm: {answeredCount}
+            </span>
+            <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] font-semibold">
+              <XCircle className="w-3.5 h-3.5" />
+              Bỏ trống: {unansweredCount}
+            </span>
+            <span className="inline-flex items-center gap-1 text-[var(--amber)] font-semibold">
+              <Flag className="w-3.5 h-3.5" />
+              Cờ: {flaggedSet.size}
+            </span>
+          </div>
+
+          {flaggedSet.size > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmSubmitOpen(false);
+                handleEnterFlaggedReview();
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-[9px] text-xs font-semibold bg-[var(--amber-soft)] border border-[var(--amber)]/45 text-[var(--amber)] hover:opacity-90 transition-opacity"
+            >
+              <Flag className="w-3.5 h-3.5 fill-current" />
+              Xem lại {flaggedSet.size} câu đã đánh dấu trước khi nộp
+            </button>
+          ) : null}
         </div>
       </ConfirmModal>
 
