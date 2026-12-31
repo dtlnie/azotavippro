@@ -75,7 +75,7 @@ export function StudentEntryView({
                   setName(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="Ví dụ: Nguyễn Minh Anh"
+                placeholder="Ví dụ: Đỗ Tùng Lâm"
                 className="jf-input w-full h-11 pl-10 pr-4 text-sm"
               />
             </div>
@@ -94,7 +94,7 @@ export function StudentEntryView({
               maxLength={40}
               value={className}
               onChange={(e) => setClassName(e.target.value)}
-              placeholder="Ví dụ: 12A1"
+              placeholder="Ví dụ: 11C4"
               className="jf-input mt-1.5 w-full h-11 px-4 text-sm"
             />
           </div>

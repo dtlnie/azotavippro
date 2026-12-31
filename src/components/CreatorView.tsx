@@ -13,7 +13,13 @@ import {
   Upload,
 } from 'lucide-react';
 import { SAMPLE_GDPT2018_TEXT, SAMPLE_MCQ_TEXT } from '../data/sampleExams';
-import type { Exam, ExamMode, ExamQuestion, QuestionType } from '../types/exam';
+import type {
+  CtvPermissions,
+  Exam,
+  ExamMode,
+  ExamQuestion,
+  QuestionType,
+} from '../types/exam';
 import {
   createBlankQuestion,
   parseDocxToQuestions,
@@ -23,6 +29,7 @@ import {
 interface CreatorViewProps {
   initialTab: 'docx' | 'text';
   editingExam: Exam | null;
+  ctvPermissions?: CtvPermissions | null;
   prefillText?: string | null;
   onClearPrefill?: () => void;
   onSaveExam: (exam: Exam, startMode?: ExamMode) => Promise<void>;
@@ -44,11 +51,25 @@ const DETECT_LABEL: Record<string, string> = {
 export function CreatorView({
   initialTab,
   editingExam,
+  ctvPermissions,
   prefillText,
   onClearPrefill,
   onSaveExam,
   onCancel,
 }: CreatorViewProps) {
+  const isCtvMode = Boolean(ctvPermissions);
+  const canSelectAnswer = isCtvMode ? Boolean(ctvPermissions?.canSelectAnswer) : true;
+  const canEditQuestion = isCtvMode ? Boolean(ctvPermissions?.canEditQuestion) : true;
+  const canEditAnswer = isCtvMode ? Boolean(ctvPermissions?.canEditAnswer) : true;
+  const canToggleEditText = canEditQuestion || canEditAnswer;
+  const activePermLabels = useMemo(() => {
+    const labels: string[] = [];
+    if (canSelectAnswer) labels.push('Chọn đáp án đúng');
+    if (canEditQuestion) labels.push('Sửa câu hỏi');
+    if (canEditAnswer) labels.push('Sửa nội dung đáp án');
+    return labels;
+  }, [canSelectAnswer, canEditQuestion, canEditAnswer]);
+
   const [inputTab, setInputTab] = useState<'docx' | 'text'>(
     editingExam ? (editingExam.sourceType === 'docx' ? 'docx' : 'text') : initialTab
   );
@@ -199,12 +220,21 @@ export function CreatorView({
   };
 
   const updateQuestion = (id: string, patch: Partial<ExamQuestion>) => {
+    if (isCtvMode) {
+      const touchesPrompt = 'prompt' in patch;
+      const touchesShort = 'shortAnswer' in patch;
+      const touchesExplanation = 'explanation' in patch;
+      if (touchesPrompt && !canEditQuestion) return;
+      if (touchesShort && !canSelectAnswer && !canEditAnswer) return;
+      if (touchesExplanation && !canEditQuestion && !canEditAnswer) return;
+    }
     setQuestions((prev) =>
       prev.map((q) => (q.id === id ? { ...q, ...patch, detectedBy: 'manual' } : q))
     );
   };
 
   const handleOptionCorrectToggle = (qId: string, label: string) => {
+    if (!canSelectAnswer) return;
     setQuestions((prev) =>
       prev.map((q) => {
         if (q.id !== qId) return q;
@@ -221,6 +251,7 @@ export function CreatorView({
   };
 
   const handleToggleQuestionMultiMode = (qId: string) => {
+    if (!canSelectAnswer) return;
     setQuestions((prev) =>
       prev.map((q) => {
         if (q.id !== qId) return q;
@@ -250,6 +281,7 @@ export function CreatorView({
   };
 
   const handleAddOption = (qId: string) => {
+    if (!canEditAnswer) return;
     setQuestions((prev) =>
       prev.map((q) => {
         if (q.id !== qId || q.options.length >= OPTION_LABELS.length) return q;
@@ -263,6 +295,7 @@ export function CreatorView({
   };
 
   const handleRemoveOption = (qId: string, labelToRemove: string) => {
+    if (!canEditAnswer) return;
     setQuestions((prev) =>
       prev.map((q) => {
         if (q.id !== qId || q.options.length <= 2) return q;
@@ -289,6 +322,7 @@ export function CreatorView({
   };
 
   const handleOptionTextChange = (qId: string, label: string, text: string) => {
+    if (!canEditAnswer) return;
     setQuestions((prev) =>
       prev.map((q) =>
         q.id === qId
@@ -302,6 +336,7 @@ export function CreatorView({
   };
 
   const handleTfCorrectChange = (qId: string, label: string, val: boolean) => {
+    if (!canSelectAnswer) return;
     setQuestions((prev) =>
       prev.map((q) =>
         q.id === qId
@@ -316,6 +351,7 @@ export function CreatorView({
   };
 
   const handleTfTextChange = (qId: string, label: string, text: string) => {
+    if (!canEditAnswer) return;
     setQuestions((prev) =>
       prev.map((q) =>
         q.id === qId
@@ -329,6 +365,7 @@ export function CreatorView({
   };
 
   const handleAddQuestion = (type: QuestionType) => {
+    if (isCtvMode) return;
     const newQ = createBlankQuestion(questions.length + 1, type);
     setQuestions((prev) => [...prev, newQ]);
     setEditingQuestionId(newQ.id);
@@ -338,6 +375,7 @@ export function CreatorView({
   };
 
   const handleDeleteQuestion = (id: string) => {
+    if (isCtvMode) return;
     setQuestions((prev) =>
       prev.filter((q) => q.id !== id).map((q, idx) => ({ ...q, number: idx + 1 }))
     );
@@ -400,10 +438,16 @@ export function CreatorView({
           </button>
           <div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
-              {editingExam ? 'Chỉnh sửa đề thi' : 'Tạo đề thi mới'}
+              {isCtvMode
+                ? `Chỉnh sửa đề (CTV): ${editingExam?.title || title}`
+                : editingExam
+                  ? 'Chỉnh sửa đề thi'
+                  : 'Tạo đề thi mới'}
             </h1>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              Tự động tách câu hỏi, ảnh minh họa và nhận diện đáp án chuẩn Azota
+              {isCtvMode
+                ? `Quyền được cấp: ${activePermLabels.length > 0 ? activePermLabels.join(' · ') : 'Chỉ xem'}`
+                : 'Tự động tách câu hỏi, ảnh minh họa và nhận diện đáp án chuẩn Azota'}
             </p>
           </div>
         </div>
@@ -413,26 +457,33 @@ export function CreatorView({
             type="button"
             disabled={saving || parsing}
             onClick={() => void handleSubmit()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-subtle)] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-[10px] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 ${
+              isCtvMode
+                ? 'text-[var(--accent-fg)] bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
+                : 'text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)]'
+            }`}
           >
             <Save className="w-4 h-4" />
-            {saving ? 'Đang lưu...' : 'Lưu đề'}
+            {saving ? 'Đang lưu...' : isCtvMode ? 'Lưu thay đổi' : 'Lưu đề'}
           </button>
-          <button
-            type="button"
-            disabled={saving || parsing}
-            onClick={() => void handleSubmit('exam')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] hover:bg-[var(--accent-hover)] disabled:opacity-60 active:scale-[0.98] transition-[background-color,transform] whitespace-nowrap shrink-0"
-          >
-            <Play className="w-4 h-4" />
-            {saving ? 'Đang lưu...' : 'Lưu & Thi ngay'}
-          </button>
+          {!isCtvMode ? (
+            <button
+              type="button"
+              disabled={saving || parsing}
+              onClick={() => void handleSubmit('exam')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] hover:bg-[var(--accent-hover)] disabled:opacity-60 active:scale-[0.98] transition-[background-color,transform] whitespace-nowrap shrink-0"
+            >
+              <Play className="w-4 h-4" />
+              {saving ? 'Đang lưu...' : 'Lưu & Thi ngay'}
+            </button>
+          ) : null}
         </div>
       </div>
 
-      {/* Main 2-column split workspace */}
+      {/* Main workspace (single column for CTV, 2-column split for Admin) */}
       <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT PANE: Upload / Paste Input + Exam Settings */}
+        {/* LEFT PANE: Upload / Paste Input + Exam Settings (Admin only) */}
+        {!isCtvMode ? (
         <section className="lg:col-span-5 flex flex-col gap-5">
           {/* Exam title & settings */}
           <div className="jf-card p-5">
@@ -671,52 +722,78 @@ export function CreatorView({
             ) : null}
           </div>
         </section>
+        ) : null}
 
         {/* RIGHT PANE: Live Parsed Question Preview & Inline Editor */}
-        <section className="lg:col-span-7 flex flex-col gap-4">
+        <section className={`${isCtvMode ? 'lg:col-span-12' : 'lg:col-span-7'} flex flex-col gap-4`}>
+          {isCtvMode ? (
+            <div className="jf-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-[var(--accent)]/30">
+              <div className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                <p className="font-bold text-[var(--text-primary)]">
+                  {editingExam?.title || title}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  Chế độ Cộng tác viên · {questions.length} câu hỏi · Tên đề, cài đặt, thêm/xóa câu hỏi và các đề khác do Quản trị viên khóa.
+                </p>
+              </div>
+              <div className="text-xs font-semibold text-[var(--accent)] shrink-0">
+                {activePermLabels.length > 0 ? activePermLabels.join(' · ') : 'Chỉ xem'}
+              </div>
+            </div>
+          ) : null}
+
+          {isCtvMode && errorMessage ? (
+            <div className="p-3 rounded-[10px] bg-[var(--danger-soft)] border border-[var(--danger)]/35 flex items-start gap-2 text-xs text-[var(--danger)]">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+          ) : null}
+
           <div className="jf-card p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm font-bold text-[var(--text-primary)] tabular-nums">
-              Xem trước đề thi ({questions.length} câu)
+              {isCtvMode ? `Danh sách câu hỏi (${questions.length} câu)` : `Xem trước đề thi (${questions.length} câu)`}
               {questions.length > 0 ? (
                 <span className="ml-2 font-normal text-xs text-[var(--text-muted)]">
                   · {questions.length - missingAnswerIndices.length}/{questions.length} câu đã có đáp án
                 </span>
               ) : null}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleAddQuestion('mcq')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Trắc nghiệm
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddQuestion('multi_mcq')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Nhiều lựa chọn
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddQuestion('true_false')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Đúng/Sai
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddQuestion('short_answer')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Trả lời ngắn
-              </button>
-            </div>
+            {!isCtvMode ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleAddQuestion('mcq')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Trắc nghiệm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddQuestion('multi_mcq')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Nhiều lựa chọn
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddQuestion('true_false')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Đúng/Sai
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddQuestion('short_answer')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Trả lời ngắn
+                </button>
+              </div>
+            ) : null}
           </div>
 
           {/* Missing answers quick jump bar */}
@@ -796,26 +873,30 @@ export function CreatorView({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setEditingQuestionId(isEditing ? null : q.id)}
-                          className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors whitespace-nowrap"
-                        >
-                          {isEditing ? 'Xong' : 'Sửa nội dung'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteQuestion(q.id)}
-                          aria-label={`Xóa câu ${q.number}`}
-                          className="p-1 text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canToggleEditText ? (
+                          <button
+                            type="button"
+                            onClick={() => setEditingQuestionId(isEditing ? null : q.id)}
+                            className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors whitespace-nowrap"
+                          >
+                            {isEditing ? 'Xong' : 'Sửa nội dung'}
+                          </button>
+                        ) : null}
+                        {!isCtvMode ? (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteQuestion(q.id)}
+                            aria-label={`Xóa câu ${q.number}`}
+                            className="p-1 text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : null}
                       </div>
                     </div>
 
                     {/* Question prompt */}
-                    {isEditing ? (
+                    {isEditing && canEditQuestion ? (
                       <textarea
                         value={q.prompt}
                         onChange={(e) => updateQuestion(q.id, { prompt: e.target.value })}
@@ -861,15 +942,17 @@ export function CreatorView({
                               ? `Chọn nhiều đáp án đúng (đang chọn: ${q.correctOptions?.length ? q.correctOptions.join(', ') : 'chưa có'})`
                               : 'Chọn 1 đáp án đúng'}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleQuestionMultiMode(q.id)}
-                            className="font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
-                          >
-                            {q.type === 'multi_mcq'
-                              ? 'Chuyển sang chọn 1'
-                              : 'Cho phép chọn nhiều đáp án'}
-                          </button>
+                          {canSelectAnswer ? (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleQuestionMultiMode(q.id)}
+                              className="font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                            >
+                              {q.type === 'multi_mcq'
+                                ? 'Chuyển sang chọn 1'
+                                : 'Cho phép chọn nhiều đáp án'}
+                            </button>
+                          ) : null}
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -889,15 +972,18 @@ export function CreatorView({
                               >
                                 <button
                                   type="button"
+                                  disabled={!canSelectAnswer}
                                   onClick={() => handleOptionCorrectToggle(q.id, opt.label)}
                                   title={
-                                    q.type === 'multi_mcq'
-                                      ? `Đánh dấu/bỏ đánh dấu ${opt.label} là đáp án đúng`
-                                      : `Chọn ${opt.label} là đáp án đúng`
+                                    !canSelectAnswer
+                                      ? 'Không có quyền chọn đáp án đúng'
+                                      : q.type === 'multi_mcq'
+                                        ? `Đánh dấu/bỏ đánh dấu ${opt.label} là đáp án đúng`
+                                        : `Chọn ${opt.label} là đáp án đúng`
                                   }
                                   className={`mt-0.5 w-6 h-6 ${
                                     q.type === 'multi_mcq' ? 'rounded-[6px]' : 'rounded-full'
-                                  } text-xs font-mono font-bold flex items-center justify-center shrink-0 transition-colors ${
+                                  } text-xs font-mono font-bold flex items-center justify-center shrink-0 transition-colors disabled:cursor-not-allowed disabled:opacity-75 ${
                                     isCorrect
                                       ? 'bg-emerald-600 text-white'
                                       : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--success-soft)] hover:text-[var(--success)]'
@@ -905,7 +991,7 @@ export function CreatorView({
                                 >
                                   {isCorrect ? <Check className="w-3.5 h-3.5" /> : opt.label}
                                 </button>
-                                {isEditing ? (
+                                {isEditing && canEditAnswer ? (
                                   <div className="flex-1 min-w-0 flex items-center gap-1.5">
                                     <input
                                       type="text"
@@ -930,8 +1016,9 @@ export function CreatorView({
                                 ) : (
                                   <button
                                     type="button"
+                                    disabled={!canSelectAnswer}
                                     onClick={() => handleOptionCorrectToggle(q.id, opt.label)}
-                                    className="flex-1 text-left leading-snug"
+                                    className="flex-1 text-left leading-snug disabled:cursor-default"
                                   >
                                     <span className="font-semibold mr-1">{opt.label}.</span>
                                     {opt.text}
@@ -942,7 +1029,7 @@ export function CreatorView({
                           })}
                         </div>
 
-                        {isEditing && q.options.length < OPTION_LABELS.length ? (
+                        {isEditing && canEditAnswer && q.options.length < OPTION_LABELS.length ? (
                           <button
                             type="button"
                             onClick={() => handleAddOption(q.id)}
@@ -963,7 +1050,7 @@ export function CreatorView({
                             className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 bg-[var(--bg-surface)] text-sm"
                           >
                             <div className="flex-1 min-w-0">
-                              {isEditing ? (
+                              {isEditing && canEditAnswer ? (
                                 <input
                                   type="text"
                                   value={item.text}
@@ -983,8 +1070,9 @@ export function CreatorView({
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
+                                disabled={!canSelectAnswer}
                                 onClick={() => handleTfCorrectChange(q.id, item.label, true)}
-                                className={`px-2.5 py-1 text-xs font-semibold rounded-[7px] transition-colors ${
+                                className={`px-2.5 py-1 text-xs font-semibold rounded-[7px] transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                                   item.correct === true
                                     ? 'bg-emerald-600 text-white'
                                     : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
@@ -994,8 +1082,9 @@ export function CreatorView({
                               </button>
                               <button
                                 type="button"
+                                disabled={!canSelectAnswer}
                                 onClick={() => handleTfCorrectChange(q.id, item.label, false)}
-                                className={`px-2.5 py-1 text-xs font-semibold rounded-[7px] transition-colors ${
+                                className={`px-2.5 py-1 text-xs font-semibold rounded-[7px] transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                                   item.correct === false
                                     ? 'bg-red-600 text-white'
                                     : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
@@ -1017,12 +1106,14 @@ export function CreatorView({
                           </label>
                           <input
                             type="text"
+                            disabled={!canSelectAnswer && !canEditAnswer}
+                            readOnly={!canSelectAnswer && !canEditAnswer}
                             value={q.shortAnswer || ''}
                             onChange={(e) =>
                               updateQuestion(q.id, { shortAnswer: e.target.value })
                             }
                             placeholder="VD: -125 hoặc 3,5"
-                            className="jf-input w-44 h-9 px-3 text-sm font-mono font-bold bg-[var(--bg-surface)]"
+                            className="jf-input w-44 h-9 px-3 text-sm font-mono font-bold bg-[var(--bg-surface)] disabled:opacity-70 disabled:cursor-not-allowed"
                           />
                           {q.shortAnswer &&
                           /^[0-9\-,.]{1,4}$/.test(q.shortAnswer.split(/\||;/)[0].trim()) ? (
@@ -1045,7 +1136,7 @@ export function CreatorView({
                     ) : null}
 
                     {/* Explanation field */}
-                    {isEditing ? (
+                    {isEditing && (canEditQuestion || canEditAnswer) ? (
                       <textarea
                         value={q.explanation || ''}
                         onChange={(e) => updateQuestion(q.id, { explanation: e.target.value })}

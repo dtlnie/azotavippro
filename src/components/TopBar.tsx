@@ -1,9 +1,10 @@
-import type { AppView } from '../types/exam';
+import type { AppView, UserRole } from '../types/exam';
 import { ThemeToggle } from './ThemeToggle';
 
 interface TopBarProps {
   currentView: AppView;
   isAdmin: boolean;
+  userRole?: UserRole;
   unreadFeedbackCount: number;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -20,6 +21,10 @@ const ADMIN_NAV: Array<{ view: AppView; label: string }> = [
   { view: 'admin_roles', label: 'Phân quyền' },
 ];
 
+const CTV_NAV: Array<{ view: AppView; label: string }> = [
+  { view: 'library', label: 'Đề thi' },
+];
+
 const STUDENT_NAV: Array<{ view: AppView; label: string }> = [
   { view: 'library', label: 'Đề thi' },
   { view: 'history', label: 'Lịch sử' },
@@ -28,6 +33,7 @@ const STUDENT_NAV: Array<{ view: AppView; label: string }> = [
 export function TopBar({
   currentView,
   isAdmin,
+  userRole,
   unreadFeedbackCount,
   theme,
   onToggleTheme,
@@ -35,7 +41,8 @@ export function TopBar({
   onAdminSignOut,
   onChangeStudentName,
 }: TopBarProps) {
-  const navItems = isAdmin ? ADMIN_NAV : STUDENT_NAV;
+  const isCtv = userRole === 'ctv';
+  const navItems = isAdmin ? ADMIN_NAV : isCtv ? CTV_NAV : STUDENT_NAV;
 
   return (
     <header className="sticky top-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)]">
@@ -84,7 +91,7 @@ export function TopBar({
         {/* Zone 3: Celestial theme switch + primary action */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />
-          {isAdmin ? (
+          {isAdmin || isCtv ? (
             <button
               type="button"
               onClick={onAdminSignOut}

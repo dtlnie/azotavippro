@@ -155,6 +155,25 @@ export interface AdminUserRecord {
   createdAt: number;
 }
 
+export type UserRole = 'none' | 'admin' | 'ctv';
+
+export interface CtvPermissions {
+  canSelectAnswer: boolean;
+  canEditQuestion: boolean;
+  canEditAnswer: boolean;
+  allowedExamIds: string[];
+}
+
+export interface CollaboratorRecord extends CtvPermissions {
+  id: string;
+  email: string;
+  note: string;
+  active: boolean;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface ParseResult {
   questions: ExamQuestion[];
   detectedAnswerCount: number;

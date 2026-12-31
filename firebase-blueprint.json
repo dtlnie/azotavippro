@@ -271,6 +271,70 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Collaborator": {
+      "title": "Collaborator",
+      "description": "Email-based CTV collaborator with granular question/answer edit permissions scoped strictly to explicitly allowed exam IDs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "canSelectAnswer": {
+          "type": "boolean"
+        },
+        "canEditQuestion": {
+          "type": "boolean"
+        },
+        "canEditAnswer": {
+          "type": "boolean"
+        },
+        "allowedExamIds": {
+          "type": "array",
+          "description": "Explicit allowlist of exam IDs this CTV may edit (0 to 50 items; empty by default)."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "note",
+        "active",
+        "canSelectAnswer",
+        "canEditQuestion",
+        "canEditAnswer",
+        "allowedExamIds",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -278,9 +342,13 @@
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Whitelist of additional administrator UIDs managed solely by existing admins."
     },
+    "/collaborators/{ctvId}": {
+      "schema": { "$ref": "#/entities/Collaborator" },
+      "description": "Email-based CTV collaborator accounts with scoped per-exam permissions. Admins manage all; a verified CTV may only get their own doc."
+    },
     "/exams/{examId}": {
       "schema": { "$ref": "#/entities/Exam" },
-      "description": "Exam library managed exclusively by admins. Published exams can be read by students."
+      "description": "Exam library managed by admins. Published exams are readable by students. CTVs may only update questions on explicitly allowed exam IDs."
     },
     "/attempts/{attemptId}": {
       "schema": { "$ref": "#/entities/Attempt" },

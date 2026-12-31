@@ -22,6 +22,8 @@ import {
 } from '../firebase';
 import type {
   AdminUserRecord,
+  CollaboratorRecord,
+  CtvPermissions,
   Exam,
   ExamAttempt,
   ExamQuestion,
@@ -29,6 +31,7 @@ import type {
   FeedbackLetter,
   FeedbackStatus,
   RemoteAttempt,
+  UserRole,
 } from '../types/exam';
 import { compressDataUrlImage, estimateJsonByteSize } from './imageCompress';
 
@@ -221,6 +224,209 @@ export async function removeAdminRecord(uid: string): Promise<void> {
 }
 
 // ==========================================
+// RBAC CTV (Collaborator by Email)
+// ==========================================
+
+const EMAIL_BASIC_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Deterministic, collision-free document ID encoding matching firestore.rules ctvDocId().
+ */
+export function emailToCtvId(email: string): string {
+  return email
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, '_u')
+    .replace(/-/g, '_h')
+    .replace(/\./g, '_d')
+    .replace(/@/g, '_a')
+    .replace(/\+/g, '_p');
+}
+
+function mapCollaboratorDoc(id: string, data: Record<string, unknown>): CollaboratorRecord {
+  const rawAllowed = Array.isArray(data.allowedExamIds)
+    ? data.allowedExamIds.filter((x): x is string => typeof x === 'string' && ID_REGEX.test(x)).slice(0, 50)
+    : [];
+  return {
+    id: String(data.id || id),
+    email: String(data.email || '').toLowerCase(),
+    note: String(data.note || ''),
+    active: data.active === true,
+    canSelectAnswer: data.canSelectAnswer === true,
+    canEditQuestion: data.canEditQuestion === true,
+    canEditAnswer: data.canEditAnswer === true,
+    allowedExamIds: rawAllowed,
+    createdBy: String(data.createdBy || ''),
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+  };
+}
+
+export async function checkUserRoleAndPermissions(user: User | null): Promise<{
+  role: UserRole;
+  ctvPermissions: CtvPermissions | null;
+}> {
+  if (!user || !user.emailVerified) {
+    return { role: 'none', ctvPermissions: null };
+  }
+  const emailLower = (user.email || '').trim().toLowerCase();
+  if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    return { role: 'admin', ctvPermissions: null };
+  }
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    if (adminSnap.exists()) {
+      return { role: 'admin', ctvPermissions: null };
+    }
+  } catch {
+    // continue checking CTV role
+  }
+
+  if (emailLower && emailLower.length <= 100) {
+    const ctvId = emailToCtvId(emailLower);
+    if (ID_REGEX.test(ctvId)) {
+      try {
+        const ctvSnap = await getDoc(doc(db, 'collaborators', ctvId));
+        if (ctvSnap.exists()) {
+          const rec = mapCollaboratorDoc(ctvSnap.id, ctvSnap.data() as Record<string, unknown>);
+          if (rec.active && rec.email === emailLower) {
+            return {
+              role: 'ctv',
+              ctvPermissions: {
+                canSelectAnswer: rec.canSelectAnswer,
+                canEditQuestion: rec.canEditQuestion,
+                canEditAnswer: rec.canEditAnswer,
+                allowedExamIds: rec.allowedExamIds,
+              },
+            };
+          }
+        }
+      } catch {
+        // not authorized as CTV
+      }
+    }
+  }
+
+  return { role: 'none', ctvPermissions: null };
+}
+
+export async function listCollaborators(): Promise<CollaboratorRecord[]> {
+  const path = 'collaborators';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapCollaboratorDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function addCollaboratorRecord(params: {
+  email: string;
+  note: string;
+  canSelectAnswer: boolean;
+  canEditQuestion: boolean;
+  canEditAnswer: boolean;
+  allowedExamIds: string[];
+  createdBy: string;
+}): Promise<CollaboratorRecord> {
+  const emailLower = params.email.trim().toLowerCase();
+  if (!EMAIL_BASIC_REGEX.test(emailLower) || emailLower.length > 100) {
+    throw new Error('Email không hợp lệ (tối đa 100 ký tự).');
+  }
+  const ctvId = emailToCtvId(emailLower);
+  if (!ID_REGEX.test(ctvId)) {
+    throw new Error('Email chứa ký tự đặc biệt chưa được hỗ trợ.');
+  }
+  const allowedExamIds = Array.from(
+    new Set(params.allowedExamIds.filter((id) => ID_REGEX.test(id)))
+  ).slice(0, 50);
+
+  const path = `collaborators/${ctvId}`;
+  try {
+    const existingSnap = await getDoc(doc(db, 'collaborators', ctvId));
+    if (existingSnap.exists()) {
+      throw new Error(`Email ${emailLower} đã có trong danh sách CTV. Hãy chỉnh sửa trực tiếp bên dưới.`);
+    }
+    const cleanNote = clampStr(params.note, 160);
+    await setDoc(doc(db, 'collaborators', ctvId), {
+      id: ctvId,
+      email: emailLower,
+      note: cleanNote,
+      active: true,
+      canSelectAnswer: Boolean(params.canSelectAnswer),
+      canEditQuestion: Boolean(params.canEditQuestion),
+      canEditAnswer: Boolean(params.canEditAnswer),
+      allowedExamIds,
+      createdBy: clampStr(params.createdBy, 128),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const now = Date.now();
+    return {
+      id: ctvId,
+      email: emailLower,
+      note: cleanNote,
+      active: true,
+      canSelectAnswer: Boolean(params.canSelectAnswer),
+      canEditQuestion: Boolean(params.canEditQuestion),
+      canEditAnswer: Boolean(params.canEditAnswer),
+      allowedExamIds,
+      createdBy: params.createdBy,
+      createdAt: now,
+      updatedAt: now,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('đã có trong danh sách CTV')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCollaboratorRecord(params: {
+  id: string;
+  note: string;
+  active: boolean;
+  canSelectAnswer: boolean;
+  canEditQuestion: boolean;
+  canEditAnswer: boolean;
+  allowedExamIds: string[];
+}): Promise<void> {
+  if (!ID_REGEX.test(params.id)) {
+    throw new Error('Mã CTV không hợp lệ.');
+  }
+  const allowedExamIds = Array.from(
+    new Set(params.allowedExamIds.filter((id) => ID_REGEX.test(id)))
+  ).slice(0, 50);
+  const path = `collaborators/${params.id}`;
+  try {
+    await updateDoc(doc(db, 'collaborators', params.id), {
+      note: clampStr(params.note, 160),
+      active: Boolean(params.active),
+      canSelectAnswer: Boolean(params.canSelectAnswer),
+      canEditQuestion: Boolean(params.canEditQuestion),
+      canEditAnswer: Boolean(params.canEditAnswer),
+      allowedExamIds,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeCollaboratorRecord(id: string): Promise<void> {
+  const path = `collaborators/${id}`;
+  try {
+    await deleteDoc(doc(db, 'collaborators', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==========================================
 // Exams (TTL-cached reads for ~20+ concurrent students)
 // ==========================================
 
@@ -289,6 +495,64 @@ export async function fetchAllExamsForAdmin(): Promise<Exam[]> {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchExamsForCtv(allowedExamIds: string[]): Promise<Exam[]> {
+  const published = await fetchPublishedExams(true);
+  const byId = new Map(published.map((e) => [e.id, e]));
+  const missingIds = allowedExamIds.filter((id) => ID_REGEX.test(id) && !byId.has(id)).slice(0, 50);
+
+  if (missingIds.length > 0) {
+    const results = await Promise.all(
+      missingIds.map(async (id) => {
+        try {
+          const snap = await getDoc(doc(db, 'exams', id));
+          return snap.exists() ? mapExamDoc(snap.id, snap.data() as Record<string, unknown>) : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const ex of results) {
+      if (ex) byId.set(ex.id, ex);
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function updateExamQuestionsByCtv(params: {
+  exam: Exam;
+  questions: ExamQuestion[];
+}): Promise<Exam> {
+  const examId = params.exam.id;
+  if (!ID_REGEX.test(examId)) {
+    throw new Error('Mã đề thi không hợp lệ.');
+  }
+  const compressedQuestions = await compressQuestionImages(params.questions);
+  const cleanQuestions = sanitizeQuestionsForFirestore(compressedQuestions);
+  if (cleanQuestions.length !== params.exam.questions.length) {
+    throw new Error('CTV không có quyền thêm hoặc xóa câu hỏi trong đề đã lưu.');
+  }
+  const approxBytes = estimateJsonByteSize({ questions: cleanQuestions });
+  if (approxBytes > 920_000) {
+    throw new Error('Dung lượng câu hỏi vượt giới hạn (~900KB).');
+  }
+  const path = `exams/${examId}`;
+  try {
+    await updateDoc(doc(db, 'exams', examId), {
+      questions: cleanQuestions,
+      updatedAt: serverTimestamp(),
+    });
+    invalidateExamCache();
+    return {
+      ...params.exam,
+      questions: cleanQuestions,
+      updatedAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

@@ -37,6 +37,46 @@ service cloud.firestore {
         (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    // Deterministic, collision-free doc ID encoding for a lowercase email address
+    function ctvDocId() {
+      return request.auth.token.email.lower()
+        .replace('_', '_u')
+        .replace('-', '_h')
+        .replace('\\.', '_d')
+        .replace('@', '_a')
+        .replace('\\+', '_p');
+    }
+
+    function ctvPath() {
+      return /databases/$(database)/documents/collaborators/$(ctvDocId());
+    }
+
+    function isValidCtvEmailToken() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 3 &&
+        request.auth.token.email.size() <= 100 &&
+        ctvDocId().matches('^[a-zA-Z0-9_\\-]+$') &&
+        ctvDocId().size() <= 128;
+    }
+
+    function hasActiveCtv() {
+      return isValidCtvEmailToken() &&
+        exists(ctvPath()) &&
+        get(ctvPath()).data.email == request.auth.token.email.lower() &&
+        get(ctvPath()).data.active == true;
+    }
+
+    function canCtvEditExam(examId) {
+      return hasActiveCtv() &&
+        examId in get(ctvPath()).data.allowedExamIds &&
+        (
+          get(ctvPath()).data.canSelectAnswer == true ||
+          get(ctvPath()).data.canEditQuestion == true ||
+          get(ctvPath()).data.canEditAnswer == true
+        );
+    }
+
     function isValidAdminUser(data, adminUid) {
       return data.keys().hasAll(['uid', 'email', 'note', 'createdBy', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'email', 'note', 'createdBy', 'createdAt']) &&
@@ -45,6 +85,33 @@ service cloud.firestore {
         data.note is string && data.note.size() <= 160 &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidCollaborator(data, ctvId) {
+      return data.keys().hasAll([
+          'id', 'email', 'note', 'active',
+          'canSelectAnswer', 'canEditQuestion', 'canEditAnswer',
+          'allowedExamIds', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'email', 'note', 'active',
+          'canSelectAnswer', 'canEditQuestion', 'canEditAnswer',
+          'allowedExamIds', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == ctvId && isValidId(data.id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.email == data.email.lower() &&
+        data.note is string && data.note.size() <= 160 &&
+        data.active is bool &&
+        data.canSelectAnswer is bool &&
+        data.canEditQuestion is bool &&
+        data.canEditAnswer is bool &&
+        data.allowedExamIds is list &&
+        data.allowedExamIds.size() <= 50 &&
+        (data.allowedExamIds.size() == 0 || (data.allowedExamIds[0] is string && isValidId(data.allowedExamIds[0]))) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidExam(data, examId) {
@@ -142,9 +209,41 @@ service cloud.firestore {
       allow delete: if isValidId(adminUid) && isAdmin();
     }
 
-    // 2. Exams collection (published exams readable by all students; all writes strictly admin-only)
+    // 2. Collaborators (CTV) collection (admins manage all; verified CTV may only get their own doc)
+    match /collaborators/{ctvId} {
+      allow get: if isValidId(ctvId) && (
+        isAdmin() ||
+        (isValidCtvEmailToken() && ctvId == ctvDocId())
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(ctvId) &&
+        isValidCollaborator(incoming(), ctvId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(ctvId) &&
+        isValidCollaborator(incoming(), ctvId) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'note', 'active', 'canSelectAnswer', 'canEditQuestion', 'canEditAnswer',
+          'allowedExamIds', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isValidId(ctvId) && isAdmin();
+    }
+
+    // 3. Exams collection (published exams readable by all; Tier 1 Admin full control; Tier 2 CTV scoped to questions on allowedExamIds only)
     match /exams/{examId} {
-      allow get: if isValidId(examId) && (existing().isPublished == true || isAdmin());
+      allow get: if isValidId(examId) && (
+        existing().isPublished == true ||
+        isAdmin() ||
+        (hasActiveCtv() && examId in get(ctvPath()).data.allowedExamIds)
+      );
       allow list: if resource.data.isPublished == true || isAdmin();
       allow create: if isValidId(examId) && isValidExam(incoming(), examId) &&
         incoming().createdAt == request.time &&
@@ -155,16 +254,26 @@ service cloud.firestore {
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'description', 'sourceName', 'sourceType', 'isPublished',
-          'questionCount', 'durationMinutes', 'shuffleQuestions', 'shuffleOptions',
-          'allowInstantCheck', 'totalPoints', 'questions', 'updatedAt'
-        ]) &&
-        isAdmin();
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'sourceName', 'sourceType', 'isPublished',
+              'questionCount', 'durationMinutes', 'shuffleQuestions', 'shuffleOptions',
+              'allowInstantCheck', 'totalPoints', 'questions', 'updatedAt'
+            ])
+          ) ||
+          (
+            canCtvEditExam(examId) &&
+            incoming().questionCount == existing().questionCount &&
+            incoming().questions.size() == existing().questions.size() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['questions', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(examId) && isAdmin();
     }
 
-    // 3. Attempts collection (students submit once after exam; only admin can read/manage all results)
+    // 4. Attempts collection (students submit once after exam; only admin can read/manage all results)
     match /attempts/{attemptId} {
       allow get: if isValidId(attemptId) && isAdmin();
       allow list: if isAdmin();
@@ -177,7 +286,7 @@ service cloud.firestore {
       allow delete: if isValidId(attemptId) && isAdmin();
     }
 
-    // 4. Post-exam feedback letters (students create unread letters; only admin can read/reply/delete)
+    // 5. Post-exam feedback letters (students create unread letters; only admin can read/reply/delete)
     match /feedbacks/{feedbackId} {
       allow get: if isValidId(feedbackId) && isAdmin();
       allow list: if isAdmin();

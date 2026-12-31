@@ -31,6 +31,8 @@ import {
 import type {
   AdminUserRecord,
   AppView,
+  CollaboratorRecord,
+  CtvPermissions,
   Exam,
   ExamAttempt,
   ExamDraft,
@@ -42,23 +44,30 @@ import type {
   QuestionAnswerValue,
   RemoteAttempt,
   StudentIdentity,
+  UserRole,
 } from './types/exam';
 import { gradeExamAttempt, shuffleArray } from './utils/examParser';
 import {
   addAdminRecord,
-  checkIsAdminUser,
+  addCollaboratorRecord,
+  checkUserRoleAndPermissions,
   deleteAttemptFromFirestore,
   deleteExamFromFirestore,
   deleteFeedbackFromFirestore,
   fetchAllAttemptsForAdmin,
   fetchAllExamsForAdmin,
   fetchAllFeedbacksForAdmin,
+  fetchExamsForCtv,
   fetchPublishedExams,
   listAdmins,
+  listCollaborators,
   removeAdminRecord,
+  removeCollaboratorRecord,
   submitAttemptToFirestore,
   submitFeedbackLetter,
   toggleExamPublishStatus,
+  updateCollaboratorRecord,
+  updateExamQuestionsByCtv,
   updateFeedbackByAdmin,
   upsertExamToFirestore,
 } from './utils/firestoreService';
@@ -122,7 +131,11 @@ export default function App() {
   // Auth & RBAC state
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [userRole, setUserRole] = useState<UserRole>('none');
+  const [ctvPermissions, setCtvPermissions] = useState<CtvPermissions | null>(null);
+  const isAdmin = userRole === 'admin';
+  const isCtv = userRole === 'ctv';
+  const isStaff = isAdmin || isCtv;
   const [authLoading, setAuthLoading] = useState(false);
   const [adminLoginError, setAdminLoginError] = useState<AuthErrorDetail | null>(null);
   const [unauthorizedUser, setUnauthorizedUser] = useState<User | null>(null);
@@ -143,6 +156,7 @@ export default function App() {
   const [adminFeedbacks, setAdminFeedbacks] = useState<FeedbackLetter[]>([]);
   const [adminFeedbacksLoading, setAdminFeedbacksLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [collaborators, setCollaborators] = useState<CollaboratorRecord[]>([]);
 
   // Student local history & active exam draft (0 Firestore writes during exam!)
   const [myAttempts, setMyAttempts] = useState<ExamAttempt[]>(() => loadMyAttempts());
@@ -210,16 +224,18 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
       if (user) {
-        const ok = await checkIsAdminUser(user);
-        setIsAdmin(ok);
-        if (!ok) {
+        const access = await checkUserRoleAndPermissions(user);
+        setUserRole(access.role);
+        setCtvPermissions(access.ctvPermissions);
+        if (access.role === 'none') {
           setUnauthorizedUser(user);
         } else {
           setUnauthorizedUser(null);
           setAdminLoginError(null);
         }
       } else {
-        setIsAdmin(false);
+        setUserRole('none');
+        setCtvPermissions(null);
         setUnauthorizedUser(null);
       }
       setAuthReady(true);
@@ -233,9 +249,14 @@ export default function App() {
       setExamsLoading(true);
       setSyncError(null);
       try {
-        const list = isAdmin
-          ? await fetchAllExamsForAdmin()
-          : await fetchPublishedExams(forceRefresh);
+        let list: Exam[];
+        if (userRole === 'admin') {
+          list = await fetchAllExamsForAdmin();
+        } else if (userRole === 'ctv') {
+          list = await fetchExamsForCtv(ctvPermissions?.allowedExamIds || []);
+        } else {
+          list = await fetchPublishedExams(forceRefresh);
+        }
         setExams(list);
       } catch (err) {
         setSyncError(getReadableFirestoreError(err));
@@ -243,7 +264,7 @@ export default function App() {
         setExamsLoading(false);
       }
     },
-    [isAdmin]
+    [userRole, ctvPermissions]
   );
 
   useEffect(() => {
@@ -293,6 +314,16 @@ export default function App() {
     }
   }, [isAdmin]);
 
+  const loadCollaborators = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const data = await listCollaborators();
+      setCollaborators(data);
+    } catch (err) {
+      setSyncError(getReadableFirestoreError(err));
+    }
+  }, [isAdmin]);
+
   // Preload unread feedback count once when admin logs in
   useEffect(() => {
     if (isAdmin) {
@@ -301,33 +332,53 @@ export default function App() {
       setAdminAttempts([]);
       setAdminFeedbacks([]);
       setAdminUsers([]);
+      setCollaborators([]);
     }
   }, [isAdmin, loadAdminFeedbacks]);
 
-  // Guard admin-only routes strictly
+  // Guard admin-only routes strictly (CTV may open 'create' only when editing an allowed exam)
+  const hasAnyCtvEditPerm = Boolean(
+    ctvPermissions &&
+      (ctvPermissions.canSelectAnswer ||
+        ctvPermissions.canEditQuestion ||
+        ctvPermissions.canEditAnswer)
+  );
+  const canCtvOpenEditor = Boolean(
+    isCtv &&
+      hasAnyCtvEditPerm &&
+      editingExam &&
+      ctvPermissions?.allowedExamIds.includes(editingExam.id)
+  );
+
   useEffect(() => {
     if (!authReady) return;
-    const adminOnlyViews: AppView[] = ['create', 'admin_results', 'admin_feedback', 'admin_roles'];
-    if (!isAdmin && adminOnlyViews.includes(view)) {
+    const strictAdminViews: AppView[] = ['admin_results', 'admin_feedback', 'admin_roles'];
+    if (!isAdmin && strictAdminViews.includes(view)) {
+      setView('library');
+      return;
+    }
+    if (view === 'create' && !isAdmin && !canCtvOpenEditor) {
       setView('library');
     }
-  }, [authReady, isAdmin, view]);
+  }, [authReady, isAdmin, canCtvOpenEditor, view]);
 
   const handleAdminSignIn = useCallback(async () => {
     setAdminLoginError(null);
     setAuthLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
-      const ok = await checkIsAdminUser(cred.user);
-      if (!ok) {
-        setIsAdmin(false);
+      const access = await checkUserRoleAndPermissions(cred.user);
+      if (access.role === 'none') {
+        setUserRole('none');
+        setCtvPermissions(null);
         setUnauthorizedUser(cred.user);
         setAdminLoginError({
           code: 'auth/not-admin',
-          message: 'Tài khoản Google này không có quyền Quản trị.',
+          message: 'Tài khoản Google này chưa được cấp quyền Quản trị hoặc CTV.',
         });
       } else {
-        setIsAdmin(true);
+        setUserRole(access.role);
+        setCtvPermissions(access.ctvPermissions);
         setUnauthorizedUser(null);
         setEditingStudentName(false);
         navigateToPath('/admin');
@@ -359,7 +410,8 @@ export default function App() {
 
   const handleAdminSignOut = useCallback(async () => {
     await signOut(auth);
-    setIsAdmin(false);
+    setUserRole('none');
+    setCtvPermissions(null);
     setUnauthorizedUser(null);
     setEditingExam(null);
     setView('library');
@@ -392,11 +444,12 @@ export default function App() {
       if (nextView === 'admin_roles') {
         if (!isAdmin) return;
         void loadAdminUsers();
+        void loadCollaborators();
       }
       setView(nextView);
       window.scrollTo({ top: 0, behavior: 'instant' });
     },
-    [isAdmin, loadAdminAttempts, loadAdminFeedbacks, loadAdminUsers]
+    [isAdmin, loadAdminAttempts, loadAdminFeedbacks, loadAdminUsers, loadCollaborators]
   );
 
   const handleOpenCreate = useCallback(
@@ -446,6 +499,27 @@ export default function App() {
 
   const handleSaveExam = useCallback(
     async (saved: Exam, startMode?: ExamMode) => {
+      if (isCtv) {
+        if (
+          !editingExam ||
+          !ctvPermissions ||
+          !hasAnyCtvEditPerm ||
+          !ctvPermissions.allowedExamIds.includes(editingExam.id) ||
+          saved.id !== editingExam.id
+        ) {
+          throw new Error('Bạn chỉ được phép sửa các đề thi do Quản trị viên cấp quyền.');
+        }
+        const persisted = await updateExamQuestionsByCtv({
+          exam: editingExam,
+          questions: saved.questions,
+        });
+        setExams((prev) => prev.map((e) => (e.id === persisted.id ? persisted : e)));
+        setEditingExam(null);
+        setView('library');
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
+
       if (!isAdmin || !authUser) {
         throw new Error('Chỉ Quản trị viên mới có quyền lưu đề thi.');
       }
@@ -468,7 +542,7 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'instant' });
       }
     },
-    [authUser, exams, handleStartExam, isAdmin]
+    [authUser, ctvPermissions, editingExam, exams, handleStartExam, hasAnyCtvEditPerm, isAdmin, isCtv]
   );
 
   const handleTogglePublish = useCallback(
@@ -490,13 +564,15 @@ export default function App() {
 
   const handleEditExam = useCallback(
     (exam: Exam) => {
-      if (!isAdmin) return;
+      const canCtvEditThis =
+        isCtv && hasAnyCtvEditPerm && Boolean(ctvPermissions?.allowedExamIds.includes(exam.id));
+      if (!isAdmin && !canCtvEditThis) return;
       setEditingExam(exam);
       setCreateTab(exam.sourceType === 'docx' ? 'docx' : 'text');
       setView('create');
       window.scrollTo({ top: 0, behavior: 'instant' });
     },
-    [isAdmin]
+    [ctvPermissions, hasAnyCtvEditPerm, isAdmin, isCtv]
   );
 
   const handleDeleteExam = useCallback(
@@ -561,8 +637,10 @@ export default function App() {
 
       const submitterName = isAdmin
         ? authUser?.displayName || authUser?.email || 'Admin'
-        : student?.name || 'Học sinh';
-      const submitterClass = isAdmin ? 'Quản trị' : student?.className || '';
+        : isCtv
+          ? authUser?.displayName || authUser?.email || 'CTV'
+          : student?.name || 'Học sinh';
+      const submitterClass = isAdmin ? 'Quản trị' : isCtv ? 'CTV' : student?.className || '';
 
       const attempt: ExamAttempt = {
         id: `att_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
@@ -605,7 +683,7 @@ export default function App() {
         });
       }
     },
-    [authUser, isAdmin, runningDraft, runningExam, student]
+    [authUser, isAdmin, isCtv, runningDraft, runningExam, student]
   );
 
   const handleSendFeedback = useCallback(
@@ -673,6 +751,48 @@ export default function App() {
     [isAdmin]
   );
 
+  const handleAddCollaborator = useCallback(
+    async (params: {
+      email: string;
+      note: string;
+      canSelectAnswer: boolean;
+      canEditQuestion: boolean;
+      canEditAnswer: boolean;
+      allowedExamIds: string[];
+    }) => {
+      if (!isAdmin || !authUser) return;
+      await addCollaboratorRecord({ ...params, createdBy: authUser.uid });
+      await loadCollaborators();
+    },
+    [authUser, isAdmin, loadCollaborators]
+  );
+
+  const handleUpdateCollaborator = useCallback(
+    async (params: {
+      id: string;
+      note: string;
+      active: boolean;
+      canSelectAnswer: boolean;
+      canEditQuestion: boolean;
+      canEditAnswer: boolean;
+      allowedExamIds: string[];
+    }) => {
+      if (!isAdmin) return;
+      await updateCollaboratorRecord(params);
+      await loadCollaborators();
+    },
+    [isAdmin, loadCollaborators]
+  );
+
+  const handleRemoveCollaborator = useCallback(
+    async (id: string) => {
+      if (!isAdmin) return;
+      await removeCollaboratorRecord(id);
+      setCollaborators((prev) => prev.filter((c) => c.id !== id));
+    },
+    [isAdmin]
+  );
+
   const handleRetryAll = useCallback(
     (examId: string) => {
       const exam = exams.find((e) => e.id === examId);
@@ -732,20 +852,21 @@ export default function App() {
     );
   }
 
-  // Signed in with a non-admin Google account: show clear RBAC denial + UID
-  if (unauthorizedUser && !isAdmin) {
+  // Signed in with a non-admin / non-CTV Google account: show clear RBAC denial + email & UID
+  if (unauthorizedUser && !isStaff) {
     return (
       <div className="min-h-dvh flex items-center justify-center p-4">
         <div className="max-w-md w-full jf-card-elevated p-7 text-center animate-panel-enter">
           <ShieldAlert className="w-10 h-10 text-[var(--danger)] mx-auto" />
           <h1 className="mt-3 text-lg font-bold text-[var(--text-primary)]">
-            Tài khoản không có quyền Quản trị
+            Tài khoản chưa có quyền truy cập
           </h1>
           <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
-            <strong>{unauthorizedUser.email}</strong> chưa được cấp quyền Admin trên AzotaVipPro. Bạn có thể đăng xuất để quay lại làm bài như học sinh, hoặc gửi UID bên dưới cho chủ hệ thống để được cấp quyền.
+            <strong>{unauthorizedUser.email}</strong> chưa được cấp quyền Quản trị hoặc Cộng tác viên (CTV) trên AzotaVipPro. Hãy gửi <strong>email</strong> cho chủ hệ thống để được thêm làm CTV, hoặc gửi UID bên dưới nếu cần quyền Quản trị toàn phần.
           </p>
-          <div className="mt-4 p-3 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] break-all">
-            UID: {unauthorizedUser.uid}
+          <div className="mt-4 p-3 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] break-all space-y-1">
+            <div>Email: {unauthorizedUser.email}</div>
+            <div>UID: {unauthorizedUser.uid}</div>
           </div>
           <div className="mt-5 flex flex-col gap-2">
             <button
@@ -780,8 +901,8 @@ export default function App() {
     );
   }
 
-  // Dedicated /admin route: require verified Admin sign-in
-  if (isAdminRoute && !isAdmin) {
+  // Dedicated /admin route: require verified Admin or CTV sign-in
+  if (isAdminRoute && !isStaff) {
     return (
       <AdminLoginView
         authLoading={authLoading}
@@ -798,8 +919,8 @@ export default function App() {
     );
   }
 
-  // Non-admin visitors on / must enter their name first (or change name)
-  if (!isAdmin && (!student || editingStudentName)) {
+  // Non-staff visitors on / must enter their name first (or change name)
+  if (!isStaff && (!student || editingStudentName)) {
     return (
       <StudentEntryView
         initialStudent={student}
@@ -820,6 +941,7 @@ export default function App() {
       <TopBar
         currentView={view}
         isAdmin={isAdmin}
+        userRole={userRole}
         unreadFeedbackCount={unreadFeedbackCount}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -850,6 +972,8 @@ export default function App() {
             attempts={myAttempts}
             activeDraft={activeDraft}
             isAdmin={isAdmin}
+            userRole={userRole}
+            ctvPermissions={isCtv ? ctvPermissions : null}
             student={student}
             loading={examsLoading}
             seeding={seedingSamples}
@@ -866,10 +990,11 @@ export default function App() {
           />
         ) : null}
 
-        {view === 'create' && isAdmin ? (
+        {view === 'create' && (isAdmin || canCtvOpenEditor) ? (
           <CreatorView
             initialTab={createTab}
             editingExam={editingExam}
+            ctvPermissions={isCtv ? ctvPermissions : null}
             onSaveExam={handleSaveExam}
             onCancel={() => handleNavigate('library')}
           />
@@ -879,9 +1004,13 @@ export default function App() {
           <ResultView
             attempt={selectedAttempt}
             studentName={
-              isAdmin ? authUser?.displayName || authUser?.email || 'Admin' : student?.name || 'Học sinh'
+              isAdmin
+                ? authUser?.displayName || authUser?.email || 'Admin'
+                : isCtv
+                  ? authUser?.displayName || authUser?.email || 'CTV'
+                  : student?.name || 'Học sinh'
             }
-            studentClass={isAdmin ? 'Quản trị' : student?.className || ''}
+            studentClass={isAdmin ? 'Quản trị' : isCtv ? 'CTV' : student?.className || ''}
             onRetryAll={handleRetryAll}
             onRetryWrong={handleRetryWrong}
             onBackToLibrary={() => handleNavigate('library')}
@@ -889,7 +1018,7 @@ export default function App() {
           />
         ) : null}
 
-        {view === 'history' && !isAdmin ? (
+        {view === 'history' && !isStaff ? (
           <HistoryView
             attempts={myAttempts}
             onViewAttempt={(att) => {
@@ -927,8 +1056,13 @@ export default function App() {
             currentUid={authUser.uid}
             currentEmail={authUser.email || ''}
             admins={adminUsers}
+            exams={exams}
+            collaborators={collaborators}
             onAddAdmin={handleAddAdmin}
             onRemoveAdmin={handleRemoveAdmin}
+            onAddCollaborator={handleAddCollaborator}
+            onUpdateCollaborator={handleUpdateCollaborator}
+            onRemoveCollaborator={handleRemoveCollaborator}
           />
         ) : null}
       </div>
@@ -939,9 +1073,11 @@ export default function App() {
           <span>
             {isAdmin
               ? `Quản trị viên: ${authUser?.email || ''}`
-              : student
-                ? `Thí sinh: ${student.name}${student.className ? ` · ${student.className}` : ''}`
-                : ''}
+              : isCtv
+                ? `Cộng tác viên (CTV): ${authUser?.email || ''}`
+                : student
+                  ? `Thí sinh: ${student.name}${student.className ? ` · ${student.className}` : ''}`
+                  : ''}
           </span>
         </div>
       </footer>
