@@ -153,7 +153,7 @@ export function LibraryView({
           {isAdmin ? (
             <>
               <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)] text-balance">
-                Quản lý đề thi AzotaVipPro
+                Quản lý đề thi TestLQD
               </h1>
               <p className="mt-1.5 sm:mt-2 text-xs sm:text-[15px] text-[var(--text-secondary)] leading-relaxed">
                 Bạn đang ở chế độ Quản trị viên. Tải file Word (.docx) hoặc dán văn bản để xuất bản đề cho học sinh làm bài.

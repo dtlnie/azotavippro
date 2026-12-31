@@ -844,7 +844,7 @@ export default function App() {
       <div className="min-h-dvh flex items-center justify-center">
         <div className="text-center">
           <span className="text-2xl font-extrabold tracking-[-0.025em] text-[var(--text-primary)]">
-            Azota<span className="text-[var(--accent)]">VipPro</span>
+            Test<span className="text-[var(--accent)]">LQD</span>
           </span>
           <p className="mt-2 text-xs text-[var(--text-muted)]">Đang khởi động...</p>
         </div>
@@ -862,7 +862,7 @@ export default function App() {
             Tài khoản chưa có quyền truy cập
           </h1>
           <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
-            <strong>{unauthorizedUser.email}</strong> chưa được cấp quyền Quản trị hoặc Cộng tác viên (CTV) trên AzotaVipPro. Hãy gửi <strong>email</strong> cho chủ hệ thống để được thêm làm CTV, hoặc gửi UID bên dưới nếu cần quyền Quản trị toàn phần.
+            <strong>{unauthorizedUser.email}</strong> chưa được cấp quyền Quản trị hoặc Cộng tác viên (CTV) trên TestLQD. Hãy gửi <strong>email</strong> cho chủ hệ thống để được thêm làm CTV, hoặc gửi UID bên dưới nếu cần quyền Quản trị toàn phần.
           </p>
           <div className="mt-4 p-3 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] break-all space-y-1">
             <div>Email: {unauthorizedUser.email}</div>
@@ -1069,7 +1069,7 @@ export default function App() {
 
       <footer className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-          <span>AzotaVipPro • Tùng Lâm</span>
+          <span>TestLQD • Tùng Lâm</span>
           <span>
             {isAdmin
               ? `Quản trị viên: ${authUser?.email || ''}`

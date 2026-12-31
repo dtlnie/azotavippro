@@ -88,7 +88,7 @@ export function AdminResultsView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `AzotaVipPro_BangDiem_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `TestLQD_BangDiem_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

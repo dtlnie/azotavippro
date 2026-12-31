@@ -53,7 +53,7 @@ export function TopBar({
           onClick={() => onNavigate('library')}
           className="text-[16px] sm:text-[19px] font-extrabold tracking-[-0.025em] text-[var(--text-primary)] whitespace-nowrap shrink-0 hover:opacity-80 transition-opacity"
         >
-          Azota<span className="text-[var(--accent)]">VipPro</span>
+          Test<span className="text-[var(--accent)]">LQD</span>
         </button>
 
         {/* Zone 2: Role-specific single-line navigation links */}

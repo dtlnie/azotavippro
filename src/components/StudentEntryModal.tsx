@@ -45,7 +45,7 @@ export function StudentEntryView({
       <div className="w-full max-w-[420px] jf-card-elevated p-5 sm:p-8 animate-panel-enter">
         <div className="text-center">
           <span className="text-xl sm:text-2xl font-extrabold tracking-[-0.025em] text-[var(--text-primary)]">
-            Azota<span className="text-[var(--accent)]">VipPro</span>
+            Test<span className="text-[var(--accent)]">LQD</span>
           </span>
           <h1 className="mt-2.5 sm:mt-3 text-lg sm:text-xl font-bold text-[var(--text-primary)]">
             {initialStudent ? 'Cập nhật thông tin thí sinh' : 'Vào phòng thi trực tuyến'}

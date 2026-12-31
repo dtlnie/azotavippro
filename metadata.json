@@ -1,6 +1,6 @@
 {
   "name": "AzotaVipPro — Thi Trắc Nghiệm & Quản Trị Đề",
-  "description": "AzotaVipPro – Thi Trắc Nghiệm Nền tảng tạo và thi trắc nghiệm mượt mà không giới hạn truy cập được tạo bởi Tùng Lâm.",
+  "description": "TestLQD – Thi Trắc Nghiệm Nền tảng tạo và thi trắc nghiệm mượt mà không giới hạn truy cập được tạo bởi Tùng Lâm.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

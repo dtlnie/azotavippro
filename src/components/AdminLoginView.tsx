@@ -45,7 +45,7 @@ export function AdminLoginView({
           <div className="w-12 h-12 rounded-[12px] bg-[var(--accent-soft)] text-[var(--accent)] mx-auto flex items-center justify-center">
             <ShieldCheck className="w-6 h-6" />
           </div>
-          <p className="mt-4 text-xs font-semibold text-[var(--text-muted)]">AzotaVipPro</p>
+          <p className="mt-4 text-xs font-semibold text-[var(--text-muted)]">TestLQD</p>
           <h1 className="mt-1 text-xl font-extrabold text-[var(--text-primary)]">
             Cổng Quản trị (Admin)
           </h1>

@@ -34,7 +34,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="max-w-md w-full jf-card-elevated p-6 text-center">
             <h1 className="text-lg font-bold text-[var(--text-primary)]">Đã xảy ra lỗi hiển thị</h1>
             <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
-              Vui lòng tải lại trang để tiếp tục sử dụng AzotaVipPro.
+              Vui lòng tải lại trang để tiếp tục sử dụng TestLQD.
             </p>
             <button
               type="button"
