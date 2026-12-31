@@ -1,4 +1,4 @@
-export type QuestionType = 'mcq' | 'true_false' | 'short_answer';
+export type QuestionType = 'mcq' | 'multi_mcq' | 'true_false' | 'short_answer';
 
 export interface ExamOption {
   label: string;
@@ -22,6 +22,7 @@ export interface ExamQuestion {
   images?: string[];
   options: ExamOption[];
   correctOption: string | null;
+  correctOptions?: string[];
   tfItems: TrueFalseItem[];
   shortAnswer: string | null;
   explanation?: string;
@@ -54,6 +55,7 @@ export type ExamMode = 'exam' | 'practice';
 
 export type QuestionAnswerValue =
   | { type: 'mcq'; value: string }
+  | { type: 'multi_mcq'; value: string[] }
   | { type: 'true_false'; value: Record<string, boolean> }
   | { type: 'short_answer'; value: string };
 

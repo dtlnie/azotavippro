@@ -29,6 +29,8 @@ interface CreatorViewProps {
   onCancel: () => void;
 }
 
+const OPTION_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+
 const DETECT_LABEL: Record<string, string> = {
   underline: 'Gạch chân',
   color: 'Tô màu',
@@ -174,6 +176,7 @@ export function CreatorView({
     questions.forEach((q) => {
       const ok =
         (q.type === 'mcq' && Boolean(q.correctOption)) ||
+        (q.type === 'multi_mcq' && Boolean(q.correctOptions && q.correctOptions.length > 0)) ||
         (q.type === 'true_false' && q.tfItems.length > 0 && q.tfItems.every((i) => i.correct !== null)) ||
         (q.type === 'short_answer' && Boolean(q.shortAnswer && q.shortAnswer.trim()));
       if (!ok) {
@@ -203,7 +206,85 @@ export function CreatorView({
 
   const handleOptionCorrectToggle = (qId: string, label: string) => {
     setQuestions((prev) =>
-      prev.map((q) => (q.id === qId ? { ...q, correctOption: label, detectedBy: 'manual' } : q))
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        if (q.type === 'multi_mcq') {
+          const cur = q.correctOptions || [];
+          const next = cur.includes(label)
+            ? cur.filter((x) => x !== label)
+            : [...cur, label].sort((a, b) => a.localeCompare(b));
+          return { ...q, correctOptions: next, correctOption: null, detectedBy: 'manual' };
+        }
+        return { ...q, correctOption: label, detectedBy: 'manual' };
+      })
+    );
+  };
+
+  const handleToggleQuestionMultiMode = (qId: string) => {
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        if (q.type === 'mcq') {
+          const nextCorrect = q.correctOption ? [q.correctOption] : [];
+          return {
+            ...q,
+            type: 'multi_mcq',
+            correctOptions: nextCorrect,
+            correctOption: null,
+            detectedBy: 'manual',
+          };
+        }
+        if (q.type === 'multi_mcq') {
+          const first = q.correctOptions && q.correctOptions.length > 0 ? q.correctOptions[0] : null;
+          return {
+            ...q,
+            type: 'mcq',
+            correctOption: first,
+            correctOptions: undefined,
+            detectedBy: 'manual',
+          };
+        }
+        return q;
+      })
+    );
+  };
+
+  const handleAddOption = (qId: string) => {
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId || q.options.length >= OPTION_LABELS.length) return q;
+        const nextLabel = OPTION_LABELS[q.options.length];
+        return {
+          ...q,
+          options: [...q.options, { label: nextLabel, text: '' }],
+        };
+      })
+    );
+  };
+
+  const handleRemoveOption = (qId: string, labelToRemove: string) => {
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId || q.options.length <= 2) return q;
+        const remaining = q.options.filter((o) => o.label !== labelToRemove);
+        const remap = new Map<string, string>();
+        const relabeled = remaining.map((o, idx) => {
+          const newLbl = OPTION_LABELS[idx] || o.label;
+          remap.set(o.label, newLbl);
+          return { ...o, label: newLbl };
+        });
+        const nextSingle = q.correctOption ? remap.get(q.correctOption) || null : null;
+        const nextMulti = (q.correctOptions || [])
+          .map((lbl) => remap.get(lbl))
+          .filter((x): x is string => Boolean(x))
+          .sort((a, b) => a.localeCompare(b));
+        return {
+          ...q,
+          options: relabeled,
+          correctOption: q.type === 'mcq' ? nextSingle : null,
+          correctOptions: q.type === 'multi_mcq' ? nextMulti : undefined,
+        };
+      })
     );
   };
 
@@ -519,6 +600,7 @@ export function CreatorView({
                 <div className="mt-4 text-xs text-[var(--text-secondary)] leading-relaxed space-y-1">
                   <p className="font-semibold text-[var(--text-primary)]">Tự động nhận diện chuẩn Azota &amp; K12Online:</p>
                   <p>· Đáp án gạch chân, tô màu đỏ/xanh, bôi vàng (highlight) hoặc in đậm</p>
+                  <p>· Hỗ trợ câu nhiều lựa chọn (tối đa 8 đáp án A–H): đánh dấu nhiều <span className="font-mono font-semibold">*</span> / gạch chân hoặc ghi <span className="font-mono">Đáp án: A, C</span></p>
                   <p>· Hỗ trợ thẻ <span className="font-mono font-semibold">[SAQ]</span> câu trả lời ngắn (VD: <span className="font-mono">Câu 21: [SAQ] ...</span>)</p>
                   <p>· Tự động tách &amp; nén ảnh minh họa nhúng trong câu hỏi, bảng biểu và đáp án</p>
                 </div>
@@ -612,6 +694,14 @@ export function CreatorView({
               </button>
               <button
                 type="button"
+                onClick={() => handleAddQuestion('multi_mcq')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Nhiều lựa chọn
+              </button>
+              <button
+                type="button"
                 onClick={() => handleAddQuestion('true_false')}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] rounded-[8px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
               >
@@ -684,9 +774,11 @@ export function CreatorView({
                         <span className="text-[var(--text-muted)]">
                           {q.type === 'mcq'
                             ? 'Trắc nghiệm'
-                            : q.type === 'true_false'
-                              ? 'Đúng/Sai'
-                              : 'Trả lời ngắn'}
+                            : q.type === 'multi_mcq'
+                              ? 'Nhiều lựa chọn'
+                              : q.type === 'true_false'
+                                ? 'Đúng/Sai'
+                                : 'Trả lời ngắn'}
                         </span>
                         {q.detectedBy ? (
                           <>
@@ -761,54 +853,105 @@ export function CreatorView({
                     })()}
 
                     {/* Answer editor per question type */}
-                    {q.type === 'mcq' ? (
-                      <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {q.options.map((opt) => {
-                          const isCorrect = q.correctOption === opt.label;
-                          return (
-                            <div
-                              key={opt.label}
-                              className={`flex items-start gap-2.5 px-3 py-2 rounded-[10px] border text-sm transition-colors ${
-                                isCorrect
-                                  ? 'bg-[var(--success-soft)] border-[var(--success)]/45 text-[var(--text-primary)]'
-                                  : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => handleOptionCorrectToggle(q.id, opt.label)}
-                                title={`Chọn ${opt.label} là đáp án đúng`}
-                                className={`mt-0.5 w-6 h-6 rounded-full text-xs font-mono font-bold flex items-center justify-center shrink-0 transition-colors ${
+                    {q.type === 'mcq' || q.type === 'multi_mcq' ? (
+                      <div className="mt-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span>
+                            {q.type === 'multi_mcq'
+                              ? `Chọn nhiều đáp án đúng (đang chọn: ${q.correctOptions?.length ? q.correctOptions.join(', ') : 'chưa có'})`
+                              : 'Chọn 1 đáp án đúng'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleQuestionMultiMode(q.id)}
+                            className="font-semibold text-[var(--accent)] hover:underline whitespace-nowrap"
+                          >
+                            {q.type === 'multi_mcq'
+                              ? 'Chuyển sang chọn 1'
+                              : 'Cho phép chọn nhiều đáp án'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {q.options.map((opt) => {
+                            const isCorrect =
+                              q.type === 'multi_mcq'
+                                ? Boolean(q.correctOptions?.includes(opt.label))
+                                : q.correctOption === opt.label;
+                            return (
+                              <div
+                                key={opt.label}
+                                className={`flex items-start gap-2.5 px-3 py-2 rounded-[10px] border text-sm transition-colors ${
                                   isCorrect
-                                    ? 'bg-emerald-600 text-white'
-                                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--success-soft)] hover:text-[var(--success)]'
+                                    ? 'bg-[var(--success-soft)] border-[var(--success)]/45 text-[var(--text-primary)]'
+                                    : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                                 }`}
                               >
-                                {isCorrect ? <Check className="w-3.5 h-3.5" /> : opt.label}
-                              </button>
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={opt.text}
-                                  onChange={(e) =>
-                                    handleOptionTextChange(q.id, opt.label, e.target.value)
-                                  }
-                                  placeholder={`Nội dung đáp án ${opt.label}`}
-                                  className="flex-1 min-w-0 bg-transparent border-b border-[var(--border-hairline)] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none text-sm"
-                                />
-                              ) : (
                                 <button
                                   type="button"
                                   onClick={() => handleOptionCorrectToggle(q.id, opt.label)}
-                                  className="flex-1 text-left leading-snug"
+                                  title={
+                                    q.type === 'multi_mcq'
+                                      ? `Đánh dấu/bỏ đánh dấu ${opt.label} là đáp án đúng`
+                                      : `Chọn ${opt.label} là đáp án đúng`
+                                  }
+                                  className={`mt-0.5 w-6 h-6 ${
+                                    q.type === 'multi_mcq' ? 'rounded-[6px]' : 'rounded-full'
+                                  } text-xs font-mono font-bold flex items-center justify-center shrink-0 transition-colors ${
+                                    isCorrect
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--success-soft)] hover:text-[var(--success)]'
+                                  }`}
                                 >
-                                  <span className="font-semibold mr-1">{opt.label}.</span>
-                                  {opt.text}
+                                  {isCorrect ? <Check className="w-3.5 h-3.5" /> : opt.label}
                                 </button>
-                              )}
-                            </div>
-                          );
-                        })}
+                                {isEditing ? (
+                                  <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={opt.text}
+                                      onChange={(e) =>
+                                        handleOptionTextChange(q.id, opt.label, e.target.value)
+                                      }
+                                      placeholder={`Nội dung đáp án ${opt.label}`}
+                                      className="flex-1 min-w-0 bg-transparent border-b border-[var(--border-hairline)] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none text-sm"
+                                    />
+                                    {q.options.length > 2 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveOption(q.id, opt.label)}
+                                        title={`Xóa đáp án ${opt.label}`}
+                                        className="p-0.5 text-[var(--text-muted)] hover:text-[var(--danger)] shrink-0"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOptionCorrectToggle(q.id, opt.label)}
+                                    className="flex-1 text-left leading-snug"
+                                  >
+                                    <span className="font-semibold mr-1">{opt.label}.</span>
+                                    {opt.text}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {isEditing && q.options.length < OPTION_LABELS.length ? (
+                          <button
+                            type="button"
+                            onClick={() => handleAddOption(q.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[var(--accent)] bg-[var(--accent-soft)] rounded-[8px] hover:opacity-90 transition-opacity"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Thêm đáp án ({OPTION_LABELS[q.options.length]})
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
 

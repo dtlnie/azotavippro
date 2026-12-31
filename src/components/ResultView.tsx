@@ -491,6 +491,85 @@ export function ResultView({
                   </div>
                 ) : null}
 
+                {q.type === 'multi_mcq' ? (
+                  <div className="mt-3.5 space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {q.options.map((opt) => {
+                        const picked =
+                          userAns?.type === 'multi_mcq' && userAns.value.includes(opt.label);
+                        const isCorrect = Boolean(q.correctOptions?.includes(opt.label));
+                        let cls =
+                          'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]';
+                        let badge = 'bg-[var(--bg-subtle)] text-[var(--text-muted)]';
+                        let note: string | null = null;
+                        let noteCls = '';
+
+                        if (isCorrect && picked) {
+                          cls =
+                            'bg-[var(--success-soft)] border-[var(--success)]/45 text-[var(--text-primary)] font-medium';
+                          badge = 'bg-emerald-600 text-white';
+                          note = '(Đáp án đúng)';
+                          noteCls = 'text-[var(--success)]';
+                        } else if (isCorrect && !picked) {
+                          cls =
+                            'bg-[var(--amber-soft)]/70 border-dashed border-[var(--amber)]/60 text-[var(--text-primary)]';
+                          badge = 'bg-amber-500 text-white';
+                          note = '(Thiếu đáp án đúng)';
+                          noteCls = 'text-[var(--amber)]';
+                        } else if (!isCorrect && picked) {
+                          cls =
+                            'bg-[var(--danger-soft)] border-[var(--danger)]/45 text-[var(--text-primary)]';
+                          badge = 'bg-red-600 text-white';
+                          note = '(Chọn sai)';
+                          noteCls = 'text-[var(--danger)]';
+                        }
+
+                        return (
+                          <div
+                            key={opt.label}
+                            className={`px-3.5 py-2.5 rounded-[10px] border text-sm flex items-start gap-2.5 ${cls}`}
+                          >
+                            <span
+                              className={`mt-0.5 w-6 h-6 rounded-[6px] font-mono text-xs font-bold flex items-center justify-center shrink-0 ${badge}`}
+                            >
+                              {isCorrect ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : picked && !isCorrect ? (
+                                <X className="w-3.5 h-3.5" />
+                              ) : (
+                                opt.label
+                              )}
+                            </span>
+                            <div className="flex-1 min-w-0 leading-snug">
+                              <span className="font-mono font-semibold mr-1">{opt.label}.</span>
+                              <span>{opt.text}</span>
+                              {note ? (
+                                <span className={`ml-2 text-xs font-semibold ${noteCls}`}>
+                                  {note}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Bạn chọn:{' '}
+                      <strong className="font-mono text-[var(--text-primary)]">
+                        {userAns?.type === 'multi_mcq' && userAns.value.length > 0
+                          ? userAns.value.join(', ')
+                          : '(Bỏ trống)'}
+                      </strong>
+                      {' · '}Đáp án đúng:{' '}
+                      <strong className="font-mono text-[var(--success)]">
+                        {q.correctOptions && q.correctOptions.length > 0
+                          ? q.correctOptions.join(', ')
+                          : '—'}
+                      </strong>
+                    </p>
+                  </div>
+                ) : null}
+
                 {q.type === 'true_false' ? (
                   <div className="mt-3.5 border border-[var(--border-hairline)] rounded-[10px] divide-y divide-[var(--border-hairline)] overflow-hidden">
                     {q.tfItems.map((item) => {

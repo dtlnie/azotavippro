@@ -87,7 +87,7 @@ function buildDraft(
       : baseQuestions;
   const optionOrders: Record<string, string[]> = {};
   for (const q of ordered) {
-    if (q.type === 'mcq') {
+    if (q.type === 'mcq' || q.type === 'multi_mcq') {
       const labels = q.options.map((o) => o.label);
       optionOrders[q.id] = exam.settings.shuffleOptions ? shuffleArray(labels) : labels;
     }

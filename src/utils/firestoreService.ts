@@ -60,7 +60,7 @@ function sanitizeQuestionsForFirestore(questions: ExamQuestion[]): ExamQuestion[
       number: idx + 1,
       type: q.type,
       prompt: clampStr(q.prompt, 4000),
-      options: (q.options || []).slice(0, 6).map((opt) => {
+      options: (q.options || []).slice(0, 8).map((opt) => {
         const o: { label: string; text: string; image?: string } = {
           label: clampStr(opt.label, 4),
           text: clampStr(opt.text, 1000),
@@ -80,6 +80,17 @@ function sanitizeQuestionsForFirestore(questions: ExamQuestion[]): ExamQuestion[
       explanation: clampStr(q.explanation || '', 3000),
       detectedBy: q.detectedBy ?? null,
     };
+    if (Array.isArray(q.correctOptions) && q.correctOptions.length > 0) {
+      clean.correctOptions = Array.from(
+        new Set(
+          q.correctOptions
+            .map((lbl) => clampStr(lbl, 4).toUpperCase())
+            .filter(Boolean)
+        )
+      )
+        .sort()
+        .slice(0, 8);
+    }
     if (q.section) clean.section = clampStr(q.section, 250);
     const rawImages =
       Array.isArray(q.images) && q.images.length > 0

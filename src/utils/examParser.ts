@@ -26,8 +26,51 @@ interface ParsedParagraph {
   images: string[];
 }
 
-const OPTION_LABELS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const OPTION_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 const TF_LABELS = ['a', 'b', 'c', 'd'];
+
+/**
+ * Parse one or more MCQ option labels (A-H) from an answer string like:
+ * "A, C", "A; C; D", "A và C", "A C", "AC", "B".
+ * Avoids mistaking Vietnamese words like "ba", "ca", "da" for option keys.
+ */
+function parseMultiOptionLabels(raw: string): string[] | null {
+  const cleaned = raw
+    .replace(/\*{1,2}/g, '')
+    .replace(/^\s*[\(\[]?\s*/, '')
+    .replace(/[\s\.\)\]]*$/, '')
+    .trim();
+  if (!cleaned) return null;
+
+  // Compact uppercase-only multi-key like "AC", "ABD", "BCDE"
+  if (/^[A-H]{2,8}$/.test(cleaned)) {
+    return Array.from(new Set(cleaned.split(''))).sort((a, b) => a.localeCompare(b));
+  }
+
+  // Single letter (case-insensitive)
+  if (/^[A-Ha-h]$/.test(cleaned)) {
+    return [cleaned.toUpperCase()];
+  }
+
+  // Delimited list: "A, C", "A; B; D", "A và C", "A / C", "A & C", "A + C", "A C"
+  if (/^[A-Ha-h](?:(?:\s*[,;\/&+]\s*|\s+và\s+|\s+)[A-Ha-h])+$/i.test(cleaned)) {
+    const tokens = cleaned
+      .split(/\s*[,;\/&+]\s*|\s+và\s+|\s+/i)
+      .map((t) => t.trim().toUpperCase())
+      .filter((t) => /^[A-H]$/.test(t));
+    if (tokens.length > 0) {
+      return Array.from(new Set(tokens)).sort((a, b) => a.localeCompare(b));
+    }
+  }
+
+  return null;
+}
+
+function isMultiSelectPrompt(prompt: string): boolean {
+  return /(?:chọn\s+(?:nhiều|tất\s*cả(?:\s+các)?|các|những|\d+)\s+(?:đáp\s*án|phương\s*án|lựa\s*chọn)(?:\s+đúng)?|có\s+thể\s+chọn\s+nhiều|multiple\s+(?:answers?|select)|select\s+all\s+that\s+apply)/i.test(
+    prompt
+  );
+}
 
 function makeId(prefix = 'q'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36).slice(-4)}`;
@@ -362,12 +405,13 @@ async function extractDocxParagraphs(
               row.getElementsByTagNameNS('*', 'blip').length > 0 ||
               row.getElementsByTagNameNS('*', 'imagedata').length > 0;
             const looksLikeOptionRow = rawCells.some((c) =>
-              /^\*?[A-F]\s*[\.\)\:\/]\s*/i.test(c)
+              /^\*?[A-H]\s*[\.\)\:\/]\s*/i.test(c)
             );
             const isExplicitKeyPairCell = (c: string) =>
-              /^\d{1,3}\s*[\.\)\-:\s]?\s*[A-F]$/i.test(c);
+              /^\d{1,3}\s*[\.\)\-:\s]?\s*(?:[A-H](?:\s*[,;\/]\s*[A-H])*|[A-H]{2,4})$/i.test(c);
             const isAllSingleLetters =
-              rawCells.length >= 3 && rawCells.every((c) => /^[A-F]$/i.test(c));
+              rawCells.length >= 3 &&
+              rawCells.every((c) => /^(?:[A-H]|[A-H](?:\s*[,;\/]\s*[A-H])+|[A-H]{2,4})$/.test(c));
             const isSequentialNumbers =
               rawCells.length >= 3 &&
               rawCells.every((c) => /^\d{1,3}\.?$/.test(c)) &&
@@ -378,7 +422,7 @@ async function extractDocxParagraphs(
               !hasDrawingInRow &&
               !looksLikeOptionRow &&
               rawCells.length >= 2 &&
-              rawCells.every((c) => c.length <= 12) &&
+              rawCells.every((c) => c.length <= 16) &&
               (rawCells.filter(isExplicitKeyPairCell).length >= 2 ||
                 isAllSingleLetters ||
                 isSequentialNumbers);
@@ -458,7 +502,7 @@ function detectStyleAtCharRange(
  */
 function extractAnswerKeyBlock(lines: string[]): {
   bodyLines: string[];
-  answerMap: Record<number, { type: 'mcq' | 'tf' | 'short'; value: string }>;
+  answerMap: Record<number, { type: 'mcq' | 'multi_mcq' | 'tf' | 'short'; value: string }>;
   foundAnswerBlock: boolean;
 } {
   const strongKeyHeaderRegex =
@@ -467,13 +511,35 @@ function extractAnswerKeyBlock(lines: string[]): {
     /^(?:\*{0,2})\s*(?:ĐÁP\s+ÁN\s*(?:VÀ\s*HƯỚNG\s*DẪN|CHI\s*TIẾT|THAM\s*KHẢO)?|KEY)\s*(?::|\-|\.|–)?\s*(?:\*{0,2})$/i;
 
   const parseKeyLines = (keyLines: string[]) => {
-    const map: Record<number, { type: 'mcq' | 'tf' | 'short'; value: string }> = {};
+    const map: Record<number, { type: 'mcq' | 'multi_mcq' | 'tf' | 'short'; value: string }> = {};
     const joinedKey = keyLines.join('\n');
-
-    // Pattern 1: compact MCQ keys like "1.A", "1. A", "1A", "Câu 1: A", "1 - B", "1) D"
-    const mcqRegex =
-      /(?:^|[\s,;|])(?:Câu|Bài|Question)?\s*(\d{1,3})\s*(?:[\.\)\-:\s]+)\s*([A-F])(?=$|[\s,;|])/gi;
     let m: RegExpExecArray | null;
+
+    // Pattern 0a: delimited multi-MCQ keys like "1. A, C", "Câu 1: A, C, D", "1. A và C", "1: A; C"
+    const multiDelimRegex =
+      /(?:^|[\s;|])(?:Câu|Bài|Question)?\s*(\d{1,3})\s*(?:[\.\)\-:\s]+)\s*([A-H](?:\s*[,;\/&+]\s*[A-H]|\s+và\s+[A-H])+)(?=$|[\s;|])/gi;
+    while ((m = multiDelimRegex.exec(joinedKey)) !== null) {
+      const num = parseInt(m[1], 10);
+      const parsed = parseMultiOptionLabels(m[2]);
+      if (parsed && parsed.length >= 2) {
+        map[num] = { type: 'multi_mcq', value: parsed.join(',') };
+      }
+    }
+
+    // Pattern 0b: compact uppercase multi-MCQ keys like "1. AC", "1. ABD", "1AC", "Câu 2: BD"
+    const multiCompactRegex =
+      /(?:^|[\s,;|])(?:Câu|Bài|Question)?\s*(\d{1,3})\s*[\.\)\-:\s]*([A-H]{2,8})(?=$|[\s,;|])/g;
+    while ((m = multiCompactRegex.exec(joinedKey)) !== null) {
+      const num = parseInt(m[1], 10);
+      const parsed = parseMultiOptionLabels(m[2]);
+      if (parsed && parsed.length >= 2 && !map[num]) {
+        map[num] = { type: 'multi_mcq', value: parsed.join(',') };
+      }
+    }
+
+    // Pattern 1: compact single MCQ keys like "1.A", "1. A", "1A", "Câu 1: A", "1 - B", "1) D"
+    const mcqRegex =
+      /(?:^|[\s,;|])(?:Câu|Bài|Question)?\s*(\d{1,3})\s*(?:[\.\)\-:\s]+)\s*([A-H])(?=$|[\s,;|])/gi;
     while ((m = mcqRegex.exec(joinedKey)) !== null) {
       const num = parseInt(m[1], 10);
       const letter = m[2].toUpperCase();
@@ -483,7 +549,7 @@ function extractAnswerKeyBlock(lines: string[]): {
     }
 
     // Pattern 2: super-compact pairs without separator: "1A 2B 3C"
-    const compactRegex = /\b(\d{1,3})([A-F])\b/gi;
+    const compactRegex = /\b(\d{1,3})([A-H])\b/gi;
     while ((m = compactRegex.exec(joinedKey)) !== null) {
       const num = parseInt(m[1], 10);
       const letter = m[2].toUpperCase();
@@ -492,7 +558,7 @@ function extractAnswerKeyBlock(lines: string[]): {
       }
     }
 
-    // Pattern 3: table-style two rows where row 1 is numbers and row 2 is letters
+    // Pattern 3: table-style two rows where row 1 is numbers and row 2 is letters (or compact multi-keys)
     const cleanedKeyLines = keyLines.map((l) => normalizeWhitespace(l)).filter(Boolean);
     for (let i = 0; i < cleanedKeyLines.length - 1; i++) {
       const row1 = cleanedKeyLines[i].split(/\s+/);
@@ -501,16 +567,21 @@ function extractAnswerKeyBlock(lines: string[]): {
         row1.length >= 2 &&
         row1.length === row2.length &&
         row1.every((t) => /^\d{1,3}\.?$/.test(t)) &&
-        row2.every((t) => /^[A-F]$/i.test(t))
+        row2.every((t) => /^[A-H](?:[,;\/][A-H])*$|^[A-H]{2,4}$/.test(t))
       ) {
         row1.forEach((nToken, idx) => {
           const num = parseInt(nToken.replace('.', ''), 10);
-          map[num] = { type: 'mcq', value: row2[idx].toUpperCase() };
+          const parsed = parseMultiOptionLabels(row2[idx]);
+          if (parsed && parsed.length >= 2) {
+            map[num] = { type: 'multi_mcq', value: parsed.join(',') };
+          } else if (parsed && parsed.length === 1) {
+            map[num] = { type: 'mcq', value: parsed[0] };
+          }
         });
       }
     }
 
-    // Pattern 4: GDPT 2018 True/False keys like "Câu 1: a-Đ, b-S, c-Đ, d-S"
+    // Pattern 4: GDPT 2018 True/False keys like "Câu 1: a-Đ, b-S, c-Đ, d-S" or short answers
     for (const kl of cleanedKeyLines) {
       const tfLineMatch = kl.match(/^(?:Câu|Bài)?\s*(\d{1,3})\s*[:\.\-\)]\s*(.+)$/i);
       if (tfLineMatch) {
@@ -531,10 +602,13 @@ function extractAnswerKeyBlock(lines: string[]): {
           continue;
         }
 
-        if (!/^[A-F]$/i.test(rest) && !/\b\d+[A-F]\b/i.test(rest) && rest.length <= 24) {
-          if (!map[num]) {
-            map[num] = { type: 'short', value: rest };
-          }
+        if (
+          !map[num] &&
+          !parseMultiOptionLabels(rest) &&
+          !/\b\d+[A-H]\b/i.test(rest) &&
+          rest.length <= 24
+        ) {
+          map[num] = { type: 'short', value: rest };
         }
       }
     }
@@ -658,8 +732,9 @@ function splitInlineMcqOptions(
 ): InlineOptionMatch[] {
   // Match option label NOT preceded by an ASCII letter (prevents matching "AB.", "THPT.", "subB.")
   // Allows start-of-line, whitespace, tab, digits, or punctuation (.,;:?!)•–—*-
+  // Use (?:\*\*)? (exact 2 stars) before (\*)? so single "*" marker in "*A." is captured instead of swallowed!
   const markerRegex =
-    /(?:^|(?<=[\s\t.,;:?!)\]"'•–—])|(?<=\d))(?:\*{1,2})?(\*)?([A-F])\s*(\*)?(?:\*{1,2})?\s*([\.\)\:\/])(?:\*{1,2})?(?=\s|$|[^\s\.])/g;
+    /(?:^|(?<=[\s\t.,;:?!)\]"'•–—])|(?<=\d))(?:\*\*)?(\*)?([A-H])\s*(\*)?(?:\*\*)?\s*([\.\)\:\/])(?:\*\*)?(?=\s|$|[^\s\.])/g;
 
   const rawMatches: Array<{
     label: string;
@@ -711,7 +786,7 @@ function splitInlineMcqOptions(
 
   // Also detect "(A) ..." / "(B) ..." style inline options if none matched above
   if (rawMatches.length === 0) {
-    const parenRegex = /(?:^|(?<=[\s\t.,;:?!]))(\*)?\(([A-F])\)(\*)?(?=\s|$|[^\s])/g;
+    const parenRegex = /(?:^|(?<=[\s\t.,;:?!]))(\*)?\(([A-H])\)(\*)?(?=\s|$|[^\s])/g;
     while ((m = parenRegex.exec(line)) !== null) {
       rawMatches.push({
         label: m[2],
@@ -745,11 +820,12 @@ function splitInlineMcqOptions(
     // If multiple options on one line, verify the chain starts plausibly (A..E) and has no huge bogus gap
     const firstCode = chain[0].label.charCodeAt(0);
     if (chain.length === 2) {
-      // Allow A+B or C+D or E+F or continuation right after expectedNextLabel
+      // Allow A+B, C+D, E+F, G+H or continuation right after expectedNextLabel
       const pairOk =
         firstCode === 'A'.charCodeAt(0) ||
         firstCode === 'C'.charCodeAt(0) ||
         firstCode === 'E'.charCodeAt(0) ||
+        firstCode === 'G'.charCodeAt(0) ||
         (Boolean(options?.expectedNextLabel) && chain[0].label === options?.expectedNextLabel);
       if (!pairOk) return [];
     }
@@ -783,7 +859,7 @@ function splitInlineMcqOptions(
 function splitInlineTfItems(
   line: string
 ): Array<{ label: string; content: string; hasAsterisk: boolean; startIdx: number }> {
-  const regex = /(?:^|(?<=[\s\t.;?!]))(?:\*{1,2})?(\*)?([a-d])(?:\*{1,2})?\s*([\)\.])(?:\*{1,2})?(?=\s|$|[^\s\.])/g;
+  const regex = /(?:^|(?<=[\s\t.;?!]))(?:\*\*)?(\*)?([a-d])(?:\*\*)?\s*([\)\.])(?:\*\*)?(?=\s|$|[^\s\.])/g;
   const rawMatches: Array<{
     label: string;
     hasAsterisk: boolean;
@@ -871,6 +947,8 @@ function stripK12Tags(promptText: string): {
       forcedType = 'short_answer';
     } else if (tag === 'TFQ' || tag === 'DS' || tag === 'ĐS') {
       forcedType = 'true_false';
+    } else if (tag === 'MAQ' || tag === 'MULTI' || tag === 'MMCQ' || tag === 'NL' || tag === 'NHIEU') {
+      forcedType = 'multi_mcq';
     } else if (tag === 'MCQ' || tag === 'TN') {
       forcedType = 'mcq';
     }
@@ -906,7 +984,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
     /^(?:\*{0,2})\s*(?:Lời\s*giải|Giải\s*thích|Hướng\s*dẫn(?:\s*giải)?|HDG?|Explanation)\s*(?:\*{0,2})\s*[\:\.\-]\s*(.*)$/i;
   // Require separator for Đáp án:/Đáp số:/Trả lời:/Kết quả:/Key:/ĐA: so prompts like "Chọn đáp án đúng nhất" aren't eaten!
   const inlineAnswerRegex =
-    /^(?:\*{0,2})\s*(?:(?:Đáp\s*án|Đáp\s*số|Trả\s*lời|Kết\s*quả|Answer|Key|ĐA)\s*[\:\-\.]\s*(.+)|Chọn\s+([A-F])(?:\s*[\.\)])?\s*)$/i;
+    /^(?:\*{0,2})\s*(?:(?:Đáp\s*án|Đáp\s*số|Trả\s*lời|Kết\s*quả|Answer|Key|ĐA)\s*[\:\-\.]\s*(.+)|Chọn\s+([A-H](?:(?:\s*[,;\/&+]\s*|\s+và\s+)[A-H])*)(?:\s*[\.\)])?\s*)$/i;
   const standaloneAnswerHeaderRegex =
     /^(?:\*{0,2})\s*(?:Đáp\s*án|Đáp\s*số|Trả\s*lời|Kết\s*quả|Answer|Key|ĐA)\s*[\:\-\.]?\s*(?:\*{0,2})$/i;
 
@@ -934,6 +1012,9 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
   let lastPromptLineEndedWithColon = false;
   let pendingImages: string[] = [];
 
+  // Track multiple marked correct options per question (so *A. and *C. don't overwrite each other!)
+  const correctSetByQ: Record<string, Set<string>> = {};
+  const forcedMultiByQ: Record<string, boolean> = {};
   // Track which options had bold formatting inside each question (only treat bold as key when *some* not *all* options are bold)
   const boldOptionTracker: Record<string, Set<string>> = {};
 
@@ -959,37 +1040,38 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         .trim();
     }
 
-    // Auto-detect question type if ambiguous
-    if (q.tfItems.length >= 2 && q.options.length === 0) {
-      q.type = 'true_false';
-    } else if (q.options.length >= 2) {
-      q.type = 'mcq';
-    } else if (q.tfItems.length === 0 && q.options.length === 0) {
-      q.type = 'short_answer';
-    }
+    const optionLabelSet = new Set(q.options.map((o) => o.label));
+    const resolvedCorrect = new Set(
+      Array.from(correctSetByQ[q.id] || []).filter((lbl) => optionLabelSet.has(lbl))
+    );
 
     // Apply bold-only detection if no stronger marker was found
-    if (q.type === 'mcq' && !q.correctOption) {
-      const boldSet = boldOptionTracker[q.id];
-      if (boldSet && boldSet.size === 1) {
-        const onlyBold = Array.from(boldSet)[0];
-        if (q.options.some((o) => o.label === onlyBold)) {
-          q.correctOption = onlyBold;
-          q.detectedBy = 'bold';
-          formatNotes.add('Đã nhận diện đáp án in đậm');
-        }
+    if (q.options.length >= 2 && resolvedCorrect.size === 0) {
+      const boldSet = new Set(
+        Array.from(boldOptionTracker[q.id] || []).filter((lbl) => optionLabelSet.has(lbl))
+      );
+      if (boldSet.size >= 1 && boldSet.size < q.options.length) {
+        boldSet.forEach((lbl) => resolvedCorrect.add(lbl));
+        q.detectedBy = 'bold';
+        formatNotes.add('Đã nhận diện đáp án in đậm');
       }
     }
 
     // Apply trailing answer key map if question still lacks key
     const mapped = answerMap[q.number];
     if (mapped) {
-      if (q.type === 'mcq' && !q.correctOption && mapped.type === 'mcq') {
-        if (q.options.some((o) => o.label === mapped.value)) {
-          q.correctOption = mapped.value;
+      if (q.options.length >= 2 && resolvedCorrect.size === 0) {
+        if (mapped.type === 'multi_mcq') {
+          const valid = mapped.value.split(',').filter((lbl) => optionLabelSet.has(lbl));
+          if (valid.length > 0) {
+            valid.forEach((lbl) => resolvedCorrect.add(lbl));
+            q.detectedBy = 'answer_key';
+          }
+        } else if (mapped.type === 'mcq' && optionLabelSet.has(mapped.value)) {
+          resolvedCorrect.add(mapped.value);
           q.detectedBy = 'answer_key';
         }
-      } else if (q.type === 'true_false' && mapped.type === 'tf') {
+      } else if (q.tfItems.length >= 2 && mapped.type === 'tf') {
         mapped.value.split(',').forEach((pair) => {
           const [k, v] = pair.split(':');
           const item = q.tfItems.find((it) => it.label === k);
@@ -998,10 +1080,29 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
           }
         });
         if (!q.detectedBy) q.detectedBy = 'answer_key';
-      } else if (q.type === 'short_answer' && !q.shortAnswer && mapped.type === 'short') {
+      } else if (q.options.length === 0 && q.tfItems.length === 0 && !q.shortAnswer && mapped.type === 'short') {
         q.shortAnswer = mapped.value;
         q.detectedBy = 'answer_key';
       }
+    }
+
+    // Auto-detect question type (including Azota-style multi_mcq checkbox questions)
+    if (q.tfItems.length >= 2 && q.options.length === 0) {
+      q.type = 'true_false';
+    } else if (q.options.length >= 2) {
+      const sortedCorrect = Array.from(resolvedCorrect).sort((a, b) => a.localeCompare(b));
+      if (sortedCorrect.length >= 2 || forcedMultiByQ[q.id] || isMultiSelectPrompt(q.prompt)) {
+        q.type = 'multi_mcq';
+        q.correctOptions = sortedCorrect;
+        q.correctOption = null;
+        formatNotes.add('Đã nhận diện câu hỏi nhiều lựa chọn (checkbox)');
+      } else {
+        q.type = 'mcq';
+        q.correctOption = sortedCorrect[0] || null;
+        q.correctOptions = undefined;
+      }
+    } else if (q.tfItems.length === 0 && q.options.length === 0) {
+      q.type = 'short_answer';
     }
 
     // Sync singular image with first entry of images array
@@ -1095,6 +1196,8 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       }
 
       const id = makeId('q');
+      correctSetByQ[id] = new Set();
+      forcedMultiByQ[id] = forcedType === 'multi_mcq';
       boldOptionTracker[id] = new Set();
       currentQ = {
         id,
@@ -1104,6 +1207,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         prompt: rest,
         options: [],
         correctOption: null,
+        correctOptions: forcedType === 'multi_mcq' ? [] : undefined,
         tfItems: [],
         shortAnswer: null,
         explanation: '',
@@ -1130,8 +1234,9 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
           for (const opt of inlineOpts) {
             currentQ.options.push({ label: opt.label, text: opt.content });
             if (opt.hasAsterisk) {
+              correctSetByQ[id].add(opt.label);
               currentQ.correctOption = opt.label;
-              currentQ.detectedBy = 'asterisk';
+              if (!currentQ.detectedBy) currentQ.detectedBy = 'asterisk';
               formatNotes.add('Đã nhận diện đáp án đánh dấu *');
             } else if (offsetInPara >= 0) {
               const style = detectStyleAtCharRange(
@@ -1145,16 +1250,19 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
                 offsetInPara + opt.contentEndIdx
               );
               if (style.underline) {
+                correctSetByQ[id].add(opt.label);
                 currentQ.correctOption = opt.label;
-                currentQ.detectedBy = 'underline';
+                if (!currentQ.detectedBy) currentQ.detectedBy = 'underline';
                 formatNotes.add('Đã nhận diện đáp án gạch chân trong Word');
               } else if (style.highlighted) {
+                correctSetByQ[id].add(opt.label);
                 currentQ.correctOption = opt.label;
-                currentQ.detectedBy = 'highlight';
+                if (!currentQ.detectedBy) currentQ.detectedBy = 'highlight';
                 formatNotes.add('Đã nhận diện đáp án tô nền (highlight)');
               } else if (style.isRedOrAccent) {
+                correctSetByQ[id].add(opt.label);
                 currentQ.correctOption = opt.label;
-                currentQ.detectedBy = 'color';
+                if (!currentQ.detectedBy) currentQ.detectedBy = 'color';
                 formatNotes.add('Đã nhận diện đáp án tô màu (đỏ/xanh)');
               } else if (contentStyle.bold && style.bold) {
                 boldOptionTracker[id].add(opt.label);
@@ -1178,7 +1286,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
 
     // Attach image-only paragraph to the proper owner (option vs question vs ignore inside explanation)
     if (hasImages && !rawLine) {
-      if (lastTarget === 'option' && currentQ.options.length > 0 && currentQ.options.length < 4) {
+      if (lastTarget === 'option' && currentQ.options.length > 0 && currentQ.options.length < 8) {
         const lastOpt = currentQ.options[currentQ.options.length - 1];
         if (!lastOpt.image) {
           lastOpt.image = para.images[0];
@@ -1206,7 +1314,6 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
     // 4. Check Standalone "Đáp án:" header followed by the answer on the next line, OR inline "Đáp án: B"
     const applyAnswerValue = (valRaw: string): boolean => {
       const val = valRaw.replace(/\*{1,2}$/, '').trim();
-      const singleLetter = val.match(/^([A-F])(?:\s|\.|\)|$)/i);
       const tfMatches = Array.from(
         val.matchAll(/([abcd])\s*[:\-\)\s]\s*(Đ|D|S|Đúng|Sai|True|False|T|F)/gi)
       );
@@ -1221,12 +1328,45 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         currentQ!.type = 'true_false';
         currentQ!.detectedBy = 'answer_key';
         return true;
-      } else if (singleLetter && currentQ!.options.length >= 2) {
-        currentQ!.correctOption = singleLetter[1].toUpperCase();
-        currentQ!.detectedBy = 'answer_key';
-        formatNotes.add('Đã nhận diện dòng "Đáp án:"');
-        return true;
-      } else if (currentQ!.options.length === 0 && currentQ!.tfItems.length === 0 && val.length > 0 && val.length <= 40) {
+      }
+
+      if (currentQ!.options.length >= 2) {
+        const multiLabels = parseMultiOptionLabels(val);
+        if (multiLabels && multiLabels.length > 0) {
+          const optSet = new Set(currentQ!.options.map((o) => o.label));
+          const valid = multiLabels.filter((lbl) => optSet.has(lbl));
+          if (valid.length >= 2) {
+            const set = (correctSetByQ[currentQ!.id] ||= new Set());
+            valid.forEach((lbl) => set.add(lbl));
+            currentQ!.type = 'multi_mcq';
+            currentQ!.correctOptions = valid;
+            currentQ!.correctOption = null;
+            currentQ!.detectedBy = 'answer_key';
+            formatNotes.add('Đã nhận diện đáp án nhiều lựa chọn');
+            return true;
+          }
+          if (valid.length === 1) {
+            const set = (correctSetByQ[currentQ!.id] ||= new Set());
+            set.add(valid[0]);
+            currentQ!.correctOption = valid[0];
+            currentQ!.detectedBy = 'answer_key';
+            formatNotes.add('Đã nhận diện dòng "Đáp án:"');
+            return true;
+          }
+        }
+        const singleLetter = val.match(/^([A-H])(?:\s|\.|\)|$)/i);
+        if (singleLetter) {
+          const lbl = singleLetter[1].toUpperCase();
+          const set = (correctSetByQ[currentQ!.id] ||= new Set());
+          set.add(lbl);
+          currentQ!.correctOption = lbl;
+          currentQ!.detectedBy = 'answer_key';
+          formatNotes.add('Đã nhận diện dòng "Đáp án:"');
+          return true;
+        }
+      }
+
+      if (currentQ!.options.length === 0 && currentQ!.tfItems.length === 0 && val.length > 0 && val.length <= 40) {
         currentQ!.type = 'short_answer';
         currentQ!.shortAnswer = val;
         currentQ!.detectedBy = 'answer_key';
@@ -1331,23 +1471,27 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         }
 
         if (opt.hasAsterisk) {
+          (correctSetByQ[currentQ.id] ||= new Set()).add(opt.label);
           currentQ.correctOption = opt.label;
-          currentQ.detectedBy = 'asterisk';
+          if (!currentQ.detectedBy) currentQ.detectedBy = 'asterisk';
           formatNotes.add('Đã nhận diện đáp án đánh dấu *');
         } else {
           const markerStyle = detectStyleAtCharRange(para.runs, opt.startIdx, opt.markerEndIdx);
           const fullStyle = detectStyleAtCharRange(para.runs, opt.startIdx, opt.contentEndIdx);
           if (markerStyle.underline) {
+            (correctSetByQ[currentQ.id] ||= new Set()).add(opt.label);
             currentQ.correctOption = opt.label;
-            currentQ.detectedBy = 'underline';
+            if (!currentQ.detectedBy) currentQ.detectedBy = 'underline';
             formatNotes.add('Đã nhận diện đáp án gạch chân trong Word');
           } else if (markerStyle.highlighted) {
+            (correctSetByQ[currentQ.id] ||= new Set()).add(opt.label);
             currentQ.correctOption = opt.label;
-            currentQ.detectedBy = 'highlight';
+            if (!currentQ.detectedBy) currentQ.detectedBy = 'highlight';
             formatNotes.add('Đã nhận diện đáp án tô nền (highlight)');
           } else if (markerStyle.isRedOrAccent) {
+            (correctSetByQ[currentQ.id] ||= new Set()).add(opt.label);
             currentQ.correctOption = opt.label;
-            currentQ.detectedBy = 'color';
+            if (!currentQ.detectedBy) currentQ.detectedBy = 'color';
             formatNotes.add('Đã nhận diện đáp án tô màu (đỏ/xanh)');
           } else if (markerStyle.bold && fullStyle.bold) {
             boldOptionTracker[currentQ.id]?.add(opt.label);
@@ -1395,6 +1539,7 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
   questions.forEach((q, idx) => {
     const hasKey =
       (q.type === 'mcq' && Boolean(q.correctOption)) ||
+      (q.type === 'multi_mcq' && Boolean(q.correctOptions && q.correctOptions.length > 0)) ||
       (q.type === 'true_false' && q.tfItems.some((it) => it.correct !== null)) ||
       (q.type === 'short_answer' && Boolean(q.shortAnswer));
 
@@ -1404,9 +1549,12 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       warnings.push(`Câu ${q.number} chưa có đáp án đúng.`);
     }
 
-    // Ensure MCQ options are sorted cleanly
-    if (q.type === 'mcq' && q.options.length > 0) {
+    // Ensure MCQ / Multi-MCQ options and correct labels are sorted cleanly
+    if ((q.type === 'mcq' || q.type === 'multi_mcq') && q.options.length > 0) {
       q.options.sort((a, b) => a.label.localeCompare(b.label));
+    }
+    if (q.type === 'multi_mcq' && q.correctOptions) {
+      q.correctOptions = Array.from(new Set(q.correctOptions)).sort((a, b) => a.localeCompare(b));
     }
 
     // Fallback sequential index if original number was duplicated
@@ -1483,10 +1631,11 @@ export function createBlankQuestion(number: number, type: QuestionType = 'mcq'):
     type,
     prompt: '',
     options:
-      type === 'mcq'
+      type === 'mcq' || type === 'multi_mcq'
         ? OPTION_LABELS.slice(0, 4).map((label) => ({ label, text: '' }))
         : [],
     correctOption: type === 'mcq' ? 'A' : null,
+    correctOptions: type === 'multi_mcq' ? [] : undefined,
     tfItems:
       type === 'true_false'
         ? TF_LABELS.map((label) => ({ label, text: '', correct: true }))
@@ -1566,6 +1715,67 @@ export function gradeExamAttempt(
         pointsEarned: 0,
         maxPoints: pointPerQuestion,
         userAnswer: userAns,
+      };
+    }
+
+    if (q.type === 'multi_mcq') {
+      const selected =
+        userAns?.type === 'multi_mcq'
+          ? Array.from(new Set(userAns.value.map((x) => x.toUpperCase()))).sort((a, b) =>
+              a.localeCompare(b)
+            )
+          : [];
+      if (selected.length === 0) {
+        unansweredCount++;
+        return {
+          questionId: q.id,
+          number: q.number,
+          type: q.type,
+          status: 'unanswered',
+          pointsEarned: 0,
+          maxPoints: pointPerQuestion,
+        };
+      }
+      const expected = Array.from(
+        new Set((q.correctOptions || []).map((x) => x.toUpperCase()))
+      ).sort((a, b) => a.localeCompare(b));
+      if (expected.length === 0) {
+        unansweredCount++;
+        return {
+          questionId: q.id,
+          number: q.number,
+          type: q.type,
+          status: 'unanswered',
+          pointsEarned: 0,
+          maxPoints: pointPerQuestion,
+          userAnswer: { type: 'multi_mcq', value: selected },
+        };
+      }
+      // Strict Azota grading: full points ONLY when all correct options are picked and zero wrong options
+      const isExact =
+        selected.length === expected.length && selected.every((lbl, i) => lbl === expected[i]);
+      if (isExact) {
+        correctCount++;
+        totalEarned += pointPerQuestion;
+        return {
+          questionId: q.id,
+          number: q.number,
+          type: q.type,
+          status: 'correct',
+          pointsEarned: pointPerQuestion,
+          maxPoints: pointPerQuestion,
+          userAnswer: { type: 'multi_mcq', value: selected },
+        };
+      }
+      wrongCount++;
+      return {
+        questionId: q.id,
+        number: q.number,
+        type: q.type,
+        status: 'wrong',
+        pointsEarned: 0,
+        maxPoints: pointPerQuestion,
+        userAnswer: { type: 'multi_mcq', value: selected },
       };
     }
 

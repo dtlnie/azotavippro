@@ -47,7 +47,7 @@ interface ExamRunnerProps {
   onExit: () => void;
 }
 
-const DISPLAY_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const DISPLAY_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
 /**
  * Isolated countdown timer component so 1s ticks never trigger re-renders of question cards.
@@ -180,6 +180,7 @@ interface QuestionCardProps {
   fontScale: 'sm' | 'md' | 'lg';
   animDirection?: 'next' | 'prev' | null;
   onSelectMcq: (questionId: string, originalLabel: string) => void;
+  onToggleMultiMcq: (questionId: string, originalLabel: string) => void;
   onSelectTf: (questionId: string, itemLabel: string, value: boolean) => void;
   onChangeShort: (questionId: string, value: string) => void;
   onToggleFlag: (questionId: string) => void;
@@ -200,6 +201,7 @@ const QuestionCard = memo(function QuestionCard({
   fontScale,
   animDirection,
   onSelectMcq,
+  onToggleMultiMcq,
   onSelectTf,
   onChangeShort,
   onToggleFlag,
@@ -207,7 +209,7 @@ const QuestionCard = memo(function QuestionCard({
   onFocusCard,
 }: QuestionCardProps) {
   const orderedOptions = useMemo(() => {
-    if (question.type !== 'mcq') return [];
+    if (question.type !== 'mcq' && question.type !== 'multi_mcq') return [];
     const byLabel = new Map(question.options.map((o) => [o.label, o]));
     const ordered = optionOrder
       .map((lbl) => byLabel.get(lbl))
@@ -232,6 +234,7 @@ const QuestionCard = memo(function QuestionCard({
   const showFeedback = canReveal && revealed;
 
   const selectedMcq = answer?.type === 'mcq' ? answer.value : '';
+  const selectedMultiMcq = answer?.type === 'multi_mcq' ? answer.value : [];
   const selectedTfMap = answer?.type === 'true_false' ? answer.value : {};
   const shortVal = answer?.type === 'short_answer' ? answer.value : '';
 
@@ -260,9 +263,11 @@ const QuestionCard = memo(function QuestionCard({
           <span className="text-[var(--text-muted)]">
             {question.type === 'mcq'
               ? 'Chọn 1 đáp án'
-              : question.type === 'true_false'
-                ? 'Đúng / Sai'
-                : 'Trả lời ngắn'}
+              : question.type === 'multi_mcq'
+                ? 'Chọn nhiều đáp án'
+                : question.type === 'true_false'
+                  ? 'Đúng / Sai'
+                  : 'Trả lời ngắn'}
           </span>
           {isFlagged ? (
             <>
@@ -384,6 +389,98 @@ const QuestionCard = memo(function QuestionCard({
               </button>
             );
           })}
+        </div>
+      ) : null}
+
+      {/* Multi-select MCQ (Azota checkbox style, up to 8 options A-H) */}
+      {question.type === 'multi_mcq' ? (
+        <div className="mt-3 sm:mt-4 space-y-2 sm:space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-[var(--text-muted)]">
+            <span>Chọn tất cả các đáp án đúng (chọn đủ &amp; chính xác để đạt điểm).</span>
+            {selectedMultiMcq.length > 0 ? (
+              <span className="font-mono font-semibold text-[var(--accent)] tabular-nums">
+                Đã chọn {selectedMultiMcq.length}
+              </span>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5">
+            {orderedOptions.map((opt, idx) => {
+              const displayLetter = DISPLAY_LETTERS[idx] || opt.label;
+              const isSelected = selectedMultiMcq.includes(opt.label);
+              const isCorrectOpt = Boolean(question.correctOptions?.includes(opt.label));
+
+              let cardStyle =
+                'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--accent)]/55 hover:bg-[var(--accent-soft)]/60';
+              let boxStyle = 'bg-[var(--bg-subtle)] border border-[var(--border-strong)]/60 text-[var(--text-secondary)]';
+
+              if (showFeedback) {
+                if (isCorrectOpt && isSelected) {
+                  cardStyle =
+                    'bg-[var(--success-soft)] border-[var(--success)]/55 text-[var(--text-primary)]';
+                  boxStyle = 'bg-emerald-600 border-emerald-600 text-white';
+                } else if (isCorrectOpt && !isSelected) {
+                  cardStyle =
+                    'bg-[var(--amber-soft)]/70 border-dashed border-[var(--amber)]/70 text-[var(--text-primary)]';
+                  boxStyle = 'bg-amber-500 border-amber-500 text-white';
+                } else if (!isCorrectOpt && isSelected) {
+                  cardStyle =
+                    'bg-[var(--danger-soft)] border-[var(--danger)]/55 text-[var(--text-primary)]';
+                  boxStyle = 'bg-red-600 border-red-600 text-white';
+                }
+              } else if (isSelected) {
+                cardStyle =
+                  'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]';
+                boxStyle = 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]';
+              }
+
+              return (
+                <button
+                  key={opt.label}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isSelected}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleMultiMcq(question.id, opt.label);
+                  }}
+                  className={`group w-full min-h-[42px] sm:min-h-[48px] px-2.5 py-2 sm:px-3.5 sm:py-3 rounded-[10px] sm:rounded-[12px] border text-left flex items-start gap-2.5 sm:gap-3 transition-[background-color,border-color,transform] duration-100 active:scale-[0.985] ${cardStyle}`}
+                >
+                  <span
+                    className={`mt-0.5 w-6 h-6 sm:w-7 sm:h-7 rounded-[7px] font-mono text-[11px] sm:text-xs font-bold flex items-center justify-center shrink-0 transition-colors ${boxStyle}`}
+                  >
+                    {showFeedback && isCorrectOpt ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : showFeedback && isSelected && !isCorrectOpt ? (
+                      <X className="w-3.5 h-3.5" />
+                    ) : isSelected ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      displayLetter
+                    )}
+                  </span>
+                  <span className={`flex-1 min-w-0 ${optionSize} leading-snug pt-0.5`}>
+                    <span className="font-mono font-semibold text-[var(--text-primary)] mr-1.5">
+                      {displayLetter}.
+                    </span>
+                    {opt.text}
+                    {showFeedback && isCorrectOpt && !isSelected ? (
+                      <span className="ml-1.5 text-[11px] font-semibold text-[var(--amber)]">
+                        (Thiếu)
+                      </span>
+                    ) : null}
+                    {opt.image ? (
+                      <img
+                        src={opt.image}
+                        alt={`Đáp án ${displayLetter}`}
+                        referrerPolicy="no-referrer"
+                        className="mt-2 max-h-36 rounded border border-[var(--border-hairline)] object-contain bg-white"
+                      />
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       ) : null}
 
@@ -621,6 +718,21 @@ const QuestionCard = memo(function QuestionCard({
                     question.correctOption}
                 </p>
               ) : null}
+              {question.type === 'multi_mcq' && question.correctOptions && question.correctOptions.length > 0 ? (
+                <p className="font-semibold text-[var(--success)] flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  Đáp án đúng:{' '}
+                  <span className="font-mono">
+                    {question.correctOptions
+                      .map((lbl) => {
+                        const i = orderedOptions.findIndex((o) => o.label === lbl);
+                        return i >= 0 ? DISPLAY_LETTERS[i] || lbl : lbl;
+                      })
+                      .sort((a, b) => a.localeCompare(b))
+                      .join(', ')}
+                  </span>
+                </p>
+              ) : null}
               {question.type === 'short_answer' && question.shortAnswer ? (
                 <p className="font-semibold text-[var(--success)]">
                   Đáp án đúng: {question.shortAnswer}
@@ -700,6 +812,7 @@ export function ExamRunner({
       const a = answers[q.id];
       if (!a) return false;
       if (a.type === 'mcq') return Boolean(a.value);
+      if (a.type === 'multi_mcq') return a.value.length > 0;
       if (a.type === 'true_false') return Object.keys(a.value).length > 0;
       return a.value.trim().length > 0;
     },
@@ -738,6 +851,20 @@ export function ExamRunner({
       ...prev,
       [questionId]: { type: 'mcq', value: originalLabel },
     }));
+  }, []);
+
+  const handleToggleMultiMcq = useCallback((questionId: string, originalLabel: string) => {
+    setAnswers((prev) => {
+      const existing = prev[questionId];
+      const current = existing?.type === 'multi_mcq' ? [...existing.value] : [];
+      const next = current.includes(originalLabel)
+        ? current.filter((lbl) => lbl !== originalLabel)
+        : [...current, originalLabel].sort((a, b) => a.localeCompare(b));
+      return {
+        ...prev,
+        [questionId]: { type: 'multi_mcq', value: next },
+      };
+    });
   }, []);
 
   const handleSelectTf = useCallback((questionId: string, itemLabel: string, value: boolean) => {
@@ -875,7 +1002,7 @@ export function ExamRunner({
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         handleToggleFlag(currentQ.id);
-      } else if (currentQ.type === 'mcq') {
+      } else if (currentQ.type === 'mcq' || currentQ.type === 'multi_mcq') {
         const keyMap: Record<string, number> = {
           a: 0,
           '1': 0,
@@ -885,6 +1012,14 @@ export function ExamRunner({
           '3': 2,
           d: 3,
           '4': 3,
+          e: 4,
+          '5': 4,
+          f: 5,
+          '6': 5,
+          g: 6,
+          '7': 6,
+          h: 7,
+          '8': 7,
         };
         const optIdx = keyMap[e.key.toLowerCase()];
         if (optIdx !== undefined) {
@@ -892,7 +1027,11 @@ export function ExamRunner({
             initialDraft.optionOrders[currentQ.id] || currentQ.options.map((o) => o.label);
           const originalLabel = order[optIdx];
           if (originalLabel) {
-            handleSelectMcq(currentQ.id, originalLabel);
+            if (currentQ.type === 'multi_mcq') {
+              handleToggleMultiMcq(currentQ.id, originalLabel);
+            } else {
+              handleSelectMcq(currentQ.id, originalLabel);
+            }
           }
         }
       }
@@ -908,6 +1047,7 @@ export function ExamRunner({
     handleJump,
     handleSelectMcq,
     handleToggleFlag,
+    handleToggleMultiMcq,
     initialDraft.optionOrders,
     orderedQuestions,
     reviewFlaggedOnly,
@@ -926,6 +1066,18 @@ export function ExamRunner({
         map[q.id] = null;
       } else if (q.type === 'mcq' && a.type === 'mcq' && q.correctOption) {
         map[q.id] = a.value === q.correctOption ? 'correct' : 'wrong';
+      } else if (
+        q.type === 'multi_mcq' &&
+        a.type === 'multi_mcq' &&
+        q.correctOptions &&
+        q.correctOptions.length > 0 &&
+        a.value.length > 0
+      ) {
+        const picked = Array.from(new Set(a.value)).sort((x, y) => x.localeCompare(y));
+        const expected = Array.from(new Set(q.correctOptions)).sort((x, y) => x.localeCompare(y));
+        const exact =
+          picked.length === expected.length && picked.every((lbl, i) => lbl === expected[i]);
+        map[q.id] = exact ? 'correct' : 'wrong';
       } else {
         map[q.id] = null;
       }
@@ -1036,7 +1188,7 @@ export function ExamRunner({
       </button>
 
       <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed text-center hidden lg:block">
-        Phím tắt: A–D chọn đáp án · ←/→ chuyển câu · F cắm cờ
+        Phím tắt: A–H chọn đáp án · ←/→ chuyển câu · F cắm cờ
       </p>
     </div>
   );
@@ -1250,6 +1402,7 @@ export function ExamRunner({
                         revealed={revealedIds.has(q.id)}
                         fontScale={fontScale}
                         onSelectMcq={handleSelectMcq}
+                        onToggleMultiMcq={handleToggleMultiMcq}
                         onSelectTf={handleSelectTf}
                         onChangeShort={handleChangeShort}
                         onToggleFlag={handleToggleFlag}
@@ -1321,6 +1474,7 @@ export function ExamRunner({
                 fontScale={fontScale}
                 animDirection={animDirection}
                 onSelectMcq={handleSelectMcq}
+                onToggleMultiMcq={handleToggleMultiMcq}
                 onSelectTf={handleSelectTf}
                 onChangeShort={handleChangeShort}
                 onToggleFlag={handleToggleFlag}

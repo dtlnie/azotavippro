@@ -348,10 +348,12 @@ export function LibraryView({
           {filteredExams.map((exam) => {
             const st = statsByExam[exam.id];
             const mcqCount = exam.questions.filter((q) => q.type === 'mcq').length;
+            const multiMcqCount = exam.questions.filter((q) => q.type === 'multi_mcq').length;
             const tfCount = exam.questions.filter((q) => q.type === 'true_false').length;
             const shortCount = exam.questions.filter((q) => q.type === 'short_answer').length;
             const typeParts: string[] = [];
             if (mcqCount > 0) typeParts.push(`${mcqCount} trắc nghiệm`);
+            if (multiMcqCount > 0) typeParts.push(`${multiMcqCount} nhiều lựa chọn`);
             if (tfCount > 0) typeParts.push(`${tfCount} đúng/sai`);
             if (shortCount > 0) typeParts.push(`${shortCount} trả lời ngắn`);
             const published = exam.isPublished !== false;
@@ -378,9 +380,14 @@ export function LibraryView({
                     {formatVietnameseDate(exam.updatedAt)}
                   </p>
 
-                  <h2 className="mt-2 text-base font-bold text-[var(--text-primary)] leading-snug line-clamp-2 min-h-[2.75rem]">
-                    {exam.title}
-                  </h2>
+                  <div className="mt-2 flex items-start justify-between gap-2 min-h-[2.75rem]">
+                    <h2 className="text-base font-bold text-[var(--text-primary)] leading-snug line-clamp-2">
+                      {exam.title}
+                    </h2>
+                    <span className="shrink-0 text-xs font-semibold text-[var(--text-muted)] pt-0.5 whitespace-nowrap">
+                      Lâm
+                    </span>
+                  </div>
 
                   <p className="mt-2 text-xs text-[var(--text-secondary)] tabular-nums">
                     {exam.questions.length} câu · {exam.settings.durationMinutes} phút
