@@ -15,7 +15,11 @@ export interface TrueFalseItem {
 export interface ExamQuestion {
   id: string;
   number: number;
+  subNumber?: number;
+  groupId?: string;
   section?: string;
+  passage?: string;
+  passageImages?: string[];
   type: QuestionType;
   prompt: string;
   image?: string;
@@ -174,6 +178,28 @@ export interface CollaboratorRecord extends CtvPermissions {
   updatedAt: number;
 }
 
+export type NotificationTargetType = 'all' | 'user';
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  targetType: NotificationTargetType;
+  targetStudentName: string;
+  targetStudentClass: string;
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface WelcomeSetting {
+  enabled: boolean;
+  title: string;
+  body: string;
+  version: number;
+  updatedBy: string;
+  updatedAt: number;
+}
+
 export interface ParseResult {
   questions: ExamQuestion[];
   detectedAnswerCount: number;
@@ -190,4 +216,5 @@ export type AppView =
   | 'guide'
   | 'admin_results'
   | 'admin_feedback'
+  | 'admin_notifications'
   | 'admin_roles';

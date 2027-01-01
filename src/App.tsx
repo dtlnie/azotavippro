@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -10,15 +10,18 @@ import {
 import { ShieldAlert } from 'lucide-react';
 import { AdminFeedbackView } from './components/AdminFeedbackView';
 import { AdminLoginView } from './components/AdminLoginView';
+import { AdminNotificationsView } from './components/AdminNotificationsView';
 import { AdminResultsView } from './components/AdminResultsView';
 import { AdminRolesView } from './components/AdminRolesView';
 import { CreatorView } from './components/CreatorView';
 import { ExamRunner } from './components/ExamRunner';
 import { HistoryView } from './components/HistoryView';
 import { LibraryView } from './components/LibraryView';
+import { NotificationsInboxModal } from './components/NotificationsInboxModal';
 import { ResultView } from './components/ResultView';
 import { StudentEntryView } from './components/StudentEntryModal';
 import { TopBar } from './components/TopBar';
+import { WelcomeModal } from './components/WelcomeModal';
 import { createInitialSampleExams } from './data/sampleExams';
 import {
   auth,
@@ -30,6 +33,7 @@ import {
 } from './firebase';
 import type {
   AdminUserRecord,
+  AppNotification,
   AppView,
   CollaboratorRecord,
   CtvPermissions,
@@ -41,28 +45,35 @@ import type {
   FeedbackCategory,
   FeedbackLetter,
   FeedbackStatus,
+  NotificationTargetType,
   QuestionAnswerValue,
   RemoteAttempt,
   StudentIdentity,
   UserRole,
+  WelcomeSetting,
 } from './types/exam';
-import { gradeExamAttempt, shuffleArray } from './utils/examParser';
+import { gradeExamAttempt, shuffleArray, shuffleQuestionGroups } from './utils/examParser';
 import {
   addAdminRecord,
   addCollaboratorRecord,
   checkUserRoleAndPermissions,
+  createNotification,
   deleteAttemptFromFirestore,
   deleteExamFromFirestore,
   deleteFeedbackFromFirestore,
+  deleteNotification,
   fetchAllAttemptsForAdmin,
   fetchAllExamsForAdmin,
   fetchAllFeedbacksForAdmin,
   fetchExamsForCtv,
+  fetchNotifications,
   fetchPublishedExams,
+  fetchWelcomeSetting,
   listAdmins,
   listCollaborators,
   removeAdminRecord,
   removeCollaboratorRecord,
+  saveWelcomeSetting,
   submitAttemptToFirestore,
   submitFeedbackLetter,
   toggleExamPublishStatus,
@@ -74,10 +85,14 @@ import {
 import {
   loadDraft,
   loadMyAttempts,
+  loadReadNotificationIds,
+  loadSeenWelcomeVersion,
   loadStudentIdentity,
   loadTheme,
   saveDraft,
   saveMyAttempts,
+  saveReadNotificationIds,
+  saveSeenWelcomeVersion,
   saveStudentIdentity,
   saveTheme,
 } from './utils/storage';
@@ -92,7 +107,7 @@ function buildDraft(
     subsetQuestions && subsetQuestions.length > 0 ? subsetQuestions : exam.questions;
   const ordered =
     exam.settings.shuffleQuestions && !retryOnlyWrong
-      ? shuffleArray(baseQuestions)
+      ? shuffleQuestionGroups(baseQuestions)
       : baseQuestions;
   const optionOrders: Record<string, string[]> = {};
   for (const q of ordered) {
@@ -157,6 +172,15 @@ export default function App() {
   const [adminFeedbacksLoading, setAdminFeedbacksLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
   const [collaborators, setCollaborators] = useState<CollaboratorRecord[]>([]);
+
+  // Notifications inbox & first-visit welcome popup
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [welcomeSetting, setWelcomeSetting] = useState<WelcomeSetting | null>(null);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>(() => loadReadNotificationIds());
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const [welcomePreview, setWelcomePreview] = useState<{ title: string; body: string } | null>(null);
 
   // Student local history & active exam draft (0 Firestore writes during exam!)
   const [myAttempts, setMyAttempts] = useState<ExamAttempt[]>(() => loadMyAttempts());
@@ -324,6 +348,25 @@ export default function App() {
     }
   }, [isAdmin]);
 
+  const loadNotificationsAndWelcome = useCallback(async () => {
+    setNotificationsLoading(true);
+    try {
+      const [notifs, welcome] = await Promise.all([
+        fetchNotifications().catch(() => [] as AppNotification[]),
+        fetchWelcomeSetting(),
+      ]);
+      setNotifications(notifs);
+      setWelcomeSetting(welcome);
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    void loadNotificationsAndWelcome();
+  }, [authReady, loadNotificationsAndWelcome]);
+
   // Preload unread feedback count once when admin logs in
   useEffect(() => {
     if (isAdmin) {
@@ -335,6 +378,24 @@ export default function App() {
       setCollaborators([]);
     }
   }, [isAdmin, loadAdminFeedbacks]);
+
+  // Show welcome modal once when a non-staff student enters the library
+  useEffect(() => {
+    if (
+      !authReady ||
+      isStaff ||
+      !student ||
+      editingStudentName ||
+      view !== 'library' ||
+      !welcomeSetting?.enabled ||
+      !welcomeSetting.body.trim()
+    ) {
+      return;
+    }
+    if (loadSeenWelcomeVersion() < welcomeSetting.version) {
+      setWelcomeOpen(true);
+    }
+  }, [authReady, editingStudentName, isStaff, student, view, welcomeSetting]);
 
   // Guard admin-only routes strictly (CTV may open 'create' only when editing an allowed exam)
   const hasAnyCtvEditPerm = Boolean(
@@ -352,7 +413,12 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady) return;
-    const strictAdminViews: AppView[] = ['admin_results', 'admin_feedback', 'admin_roles'];
+    const strictAdminViews: AppView[] = [
+      'admin_results',
+      'admin_feedback',
+      'admin_notifications',
+      'admin_roles',
+    ];
     if (!isAdmin && strictAdminViews.includes(view)) {
       setView('library');
       return;
@@ -441,6 +507,11 @@ export default function App() {
         if (!isAdmin) return;
         void loadAdminFeedbacks();
       }
+      if (nextView === 'admin_notifications') {
+        if (!isAdmin) return;
+        void loadNotificationsAndWelcome();
+        void loadAdminAttempts();
+      }
       if (nextView === 'admin_roles') {
         if (!isAdmin) return;
         void loadAdminUsers();
@@ -449,7 +520,14 @@ export default function App() {
       setView(nextView);
       window.scrollTo({ top: 0, behavior: 'instant' });
     },
-    [isAdmin, loadAdminAttempts, loadAdminFeedbacks, loadAdminUsers, loadCollaborators]
+    [
+      isAdmin,
+      loadAdminAttempts,
+      loadAdminFeedbacks,
+      loadAdminUsers,
+      loadCollaborators,
+      loadNotificationsAndWelcome,
+    ]
   );
 
   const handleOpenCreate = useCallback(
@@ -793,6 +871,84 @@ export default function App() {
     [isAdmin]
   );
 
+  const handleSendNotification = useCallback(
+    async (params: {
+      title: string;
+      body: string;
+      targetType: NotificationTargetType;
+      targetStudentName?: string;
+      targetStudentClass?: string;
+    }) => {
+      if (!isAdmin || !authUser) return;
+      const created = await createNotification({ ...params, createdBy: authUser.uid });
+      setNotifications((prev) => [created, ...prev]);
+    },
+    [authUser, isAdmin]
+  );
+
+  const handleDeleteNotification = useCallback(
+    async (id: string) => {
+      if (!isAdmin) return;
+      await deleteNotification(id);
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+    },
+    [isAdmin]
+  );
+
+  const handleSaveWelcome = useCallback(
+    async (params: { enabled: boolean; title: string; body: string; version: number }) => {
+      if (!isAdmin || !authUser) return;
+      const saved = await saveWelcomeSetting({ ...params, updatedBy: authUser.uid });
+      setWelcomeSetting(saved);
+    },
+    [authUser, isAdmin]
+  );
+
+  const handleMarkNotifRead = useCallback((id: string) => {
+    setReadNotifIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      saveReadNotificationIds(next);
+      return next;
+    });
+  }, []);
+
+  const readNotifSet = useMemo(() => new Set(readNotifIds), [readNotifIds]);
+
+  const studentNotifications = useMemo(() => {
+    if (isStaff || !student) return [];
+    const myName = student.name.trim().toLowerCase();
+    const myClass = student.className.trim().toLowerCase();
+    return notifications.filter((n) => {
+      if (n.targetType === 'all') return true;
+      const targetName = n.targetStudentName.trim().toLowerCase();
+      if (!targetName || targetName !== myName) return false;
+      const targetClass = n.targetStudentClass.trim().toLowerCase();
+      if (!targetClass) return true;
+      return targetClass === myClass;
+    });
+  }, [isStaff, notifications, student]);
+
+  const handleMarkAllNotifsRead = useCallback(() => {
+    setReadNotifIds((prev) => {
+      const next = Array.from(new Set([...prev, ...studentNotifications.map((n) => n.id)]));
+      saveReadNotificationIds(next);
+      return next;
+    });
+  }, [studentNotifications]);
+
+  const unreadNotifCount = useMemo(
+    () => studentNotifications.filter((n) => !readNotifSet.has(n.id)).length,
+    [readNotifSet, studentNotifications]
+  );
+
+  const handleCloseWelcome = useCallback(() => {
+    setWelcomeOpen(false);
+    if (welcomeSetting) {
+      saveSeenWelcomeVersion(welcomeSetting.version);
+    }
+  }, [welcomeSetting]);
+
   const handleRetryAll = useCallback(
     (examId: string) => {
       const exam = exams.find((e) => e.id === examId);
@@ -943,9 +1099,11 @@ export default function App() {
         isAdmin={isAdmin}
         userRole={userRole}
         unreadFeedbackCount={unreadFeedbackCount}
+        unreadNotifCount={unreadNotifCount}
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onNavigate={handleNavigate}
+        onOpenInbox={() => setInboxOpen(true)}
         onAdminSignOut={() => void handleAdminSignOut()}
         onChangeStudentName={() => setEditingStudentName(true)}
       />
@@ -1051,6 +1209,23 @@ export default function App() {
           />
         ) : null}
 
+        {view === 'admin_notifications' && isAdmin ? (
+          <AdminNotificationsView
+            notifications={notifications}
+            notificationsLoading={notificationsLoading}
+            welcomeSetting={welcomeSetting}
+            attempts={adminAttempts}
+            onRefresh={() => {
+              void loadNotificationsAndWelcome();
+              void loadAdminAttempts();
+            }}
+            onSendNotification={handleSendNotification}
+            onDeleteNotification={handleDeleteNotification}
+            onSaveWelcome={handleSaveWelcome}
+            onPreviewWelcome={(title, body) => setWelcomePreview({ title, body })}
+          />
+        ) : null}
+
         {view === 'admin_roles' && isAdmin && authUser ? (
           <AdminRolesView
             currentUid={authUser.uid}
@@ -1081,6 +1256,33 @@ export default function App() {
           </span>
         </div>
       </footer>
+
+      {!isStaff && student ? (
+        <NotificationsInboxModal
+          open={inboxOpen}
+          notifications={studentNotifications}
+          readIds={readNotifSet}
+          studentName={student.name}
+          studentClass={student.className}
+          onMarkRead={handleMarkNotifRead}
+          onMarkAllRead={handleMarkAllNotifsRead}
+          onClose={() => setInboxOpen(false)}
+        />
+      ) : null}
+
+      <WelcomeModal
+        open={welcomePreview !== null || welcomeOpen}
+        title={welcomePreview?.title ?? welcomeSetting?.title ?? ''}
+        body={welcomePreview?.body ?? welcomeSetting?.body ?? ''}
+        isPreview={welcomePreview !== null}
+        onClose={() => {
+          if (welcomePreview !== null) {
+            setWelcomePreview(null);
+          } else {
+            handleCloseWelcome();
+          }
+        }}
+      />
     </div>
   );
 }

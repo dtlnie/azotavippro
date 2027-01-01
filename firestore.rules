@@ -197,6 +197,37 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidNotification(data, notifId) {
+      return data.keys().hasAll([
+          'id', 'title', 'body', 'targetType', 'targetStudentName',
+          'targetStudentClass', 'createdBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'body', 'targetType', 'targetStudentName',
+          'targetStudentClass', 'createdBy', 'createdAt'
+        ]) &&
+        data.id is string && data.id == notifId && isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+        data.targetType is string && data.targetType in ['all', 'user'] &&
+        data.targetStudentName is string && data.targetStudentName.size() <= 80 &&
+        data.targetStudentClass is string && data.targetStudentClass.size() <= 40 &&
+        (data.targetType == 'all' || data.targetStudentName.size() >= 1) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWelcomeSetting(data) {
+      return data.keys().hasAll(['enabled', 'title', 'body', 'version', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['enabled', 'title', 'body', 'version', 'updatedBy', 'updatedAt']) &&
+        data.enabled is bool &&
+        data.title is string && data.title.size() <= 160 &&
+        data.body is string && data.body.size() <= 2000 &&
+        data.version is int && data.version >= 1 && data.version <= 1000000 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
     // 1. Admins collection (only admins may inspect or mutate)
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminUid));
@@ -310,6 +341,36 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']) &&
         isAdmin();
       allow delete: if isValidId(feedbackId) && isAdmin();
+    }
+
+    // 6. Admin notifications inbox (publicly readable announcements; only admins may create or delete)
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId);
+      allow list: if true;
+      allow create: if isValidId(notifId) &&
+        isValidNotification(incoming(), notifId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+
+    // 7. Welcome popup configuration (doc ID: welcome)
+    match /settings/{settingId} {
+      allow get: if settingId == 'welcome';
+      allow list: if isAdmin();
+      allow create: if settingId == 'welcome' &&
+        isValidWelcomeSetting(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if settingId == 'welcome' &&
+        isValidWelcomeSetting(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if false;
     }
   }
 }

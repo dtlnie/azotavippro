@@ -335,6 +335,91 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Announcement sent by an admin either to all users or to a specific student by display name and optional class.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["all", "user"]
+        },
+        "targetStudentName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "targetStudentClass": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "body",
+        "targetType",
+        "targetStudentName",
+        "targetStudentClass",
+        "createdBy",
+        "createdAt"
+      ]
+    },
+    "WelcomeSetting": {
+      "title": "WelcomeSetting",
+      "description": "Singleton welcome modal configuration shown once to first-time visitors.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "version": {
+          "type": "integer"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["enabled", "title", "body", "version", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -357,6 +442,14 @@
     "/feedbacks/{feedbackId}": {
       "schema": { "$ref": "#/entities/Feedback" },
       "description": "Post-exam feedback letters from students to admins. Students may create unread letters; only admins may read, reply, or delete."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Admin announcements readable by students (broadcast or targeted by display name/class). Only admins may create or delete."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WelcomeSetting" },
+      "description": "Public welcome message settings (doc ID: welcome). Only admins may create or update."
     }
   }
 }

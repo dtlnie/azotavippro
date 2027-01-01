@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  BookOpen,
   Check,
   CheckCircle2,
   ClipboardPaste,
@@ -230,6 +231,16 @@ export function CreatorView({
     }
     setQuestions((prev) =>
       prev.map((q) => (q.id === id ? { ...q, ...patch, detectedBy: 'manual' } : q))
+    );
+  };
+
+  const handleGroupPassageChange = (groupId: string | undefined, fallbackId: string, nextPassage: string) => {
+    if (isCtvMode && !canEditQuestion) return;
+    setQuestions((prev) =>
+      prev.map((q) => {
+        const matches = groupId ? q.groupId === groupId : q.id === fallbackId;
+        return matches ? { ...q, passage: nextPassage } : q;
+      })
     );
   };
 
@@ -653,7 +664,8 @@ export function CreatorView({
                   <p>· Đáp án gạch chân, tô màu đỏ/xanh, bôi vàng (highlight) hoặc in đậm</p>
                   <p>· Hỗ trợ câu nhiều lựa chọn (tối đa 8 đáp án A–H): đánh dấu nhiều <span className="font-mono font-semibold">*</span> / gạch chân hoặc ghi <span className="font-mono">Đáp án: A, C</span></p>
                   <p>· Hỗ trợ thẻ <span className="font-mono font-semibold">[SAQ]</span> câu trả lời ngắn (VD: <span className="font-mono">Câu 21: [SAQ] ...</span>)</p>
-                  <p>· Tự động tách &amp; nén ảnh minh họa nhúng trong câu hỏi, bảng biểu và đáp án</p>
+                  <p>· Tự động tách mục La Mã (I., II., III.), bài đọc (Passage) &amp; câu hỏi phụ (Question 1, 2...)</p>
+                  <p>· Tự động tách ảnh minh họa &amp; chuyển đổi vecto kiểu cũ (WMF/EMF/WMZ/EMZ/VML)</p>
                 </div>
               </div>
             ) : (
@@ -828,35 +840,105 @@ export function CreatorView({
             </div>
           ) : (
             <div className="space-y-3">
-              {questions.map((q) => {
+              {questions.map((q, qIdx) => {
                 const isEditing = editingQuestionId === q.id;
                 const missing = missingAnswerIdSet.has(q.id);
+                const prevQ = qIdx > 0 ? questions[qIdx - 1] : null;
+                const showSectionBanner = Boolean(q.section && q.section !== prevQ?.section);
+                const isNewGroup = Boolean(
+                  (q.groupId && q.groupId !== prevQ?.groupId) ||
+                    (!q.groupId && q.passage && q.passage !== prevQ?.passage)
+                );
+                const showPassageBox = Boolean(
+                  isNewGroup && (q.passage?.trim() || (q.passageImages && q.passageImages.length > 0))
+                );
+                const groupPassageImages =
+                  q.passageImages && q.passageImages.length > 0
+                    ? q.passageImages
+                    : q.groupId
+                      ? questions.find((item) => item.groupId === q.groupId && item.passageImages?.length)
+                          ?.passageImages || []
+                      : [];
 
                 return (
-                  <article
-                    key={q.id}
-                    ref={(el) => {
-                      previewRefs.current[q.id] = el;
-                    }}
-                    className={`q-card-contain jf-card p-5 transition-colors ${
-                      missing ? 'border-[var(--amber)]/50' : ''
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                        <span className="font-mono font-bold text-[var(--accent)] tabular-nums">
-                          Câu {q.number}
-                        </span>
-                        <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
-                        <span className="text-[var(--text-muted)]">
-                          {q.type === 'mcq'
-                            ? 'Trắc nghiệm'
-                            : q.type === 'multi_mcq'
-                              ? 'Nhiều lựa chọn'
-                              : q.type === 'true_false'
-                                ? 'Đúng/Sai'
-                                : 'Trả lời ngắn'}
-                        </span>
+                  <div key={q.id} className="space-y-2.5">
+                    {showSectionBanner ? (
+                      <div className="pt-2 px-1">
+                        <h3 className="text-xs sm:text-sm font-extrabold text-[var(--accent)] tracking-tight">
+                          {q.section}
+                        </h3>
+                      </div>
+                    ) : null}
+
+                    {showPassageBox ? (
+                      <div className="p-4 rounded-[12px] bg-[var(--accent-soft)]/50 border border-[var(--accent)]/25 space-y-2.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent)]">
+                          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                          <span>Bài đọc / Ngữ liệu chung của nhóm câu hỏi</span>
+                        </div>
+                        {isEditing && canEditQuestion ? (
+                          <textarea
+                            value={q.passage || ''}
+                            onChange={(e) =>
+                              handleGroupPassageChange(q.groupId, q.id, e.target.value)
+                            }
+                            rows={4}
+                            placeholder="Nội dung bài đọc hoặc yêu cầu chung..."
+                            className="jf-input w-full p-2.5 text-xs sm:text-sm bg-[var(--bg-surface)] leading-relaxed"
+                          />
+                        ) : q.passage?.trim() ? (
+                          <p className="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-line">
+                            {q.passage}
+                          </p>
+                        ) : null}
+                        {groupPassageImages.length > 0 ? (
+                          <div
+                            className={`grid gap-2 ${
+                              groupPassageImages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                            }`}
+                          >
+                            {groupPassageImages.map((src, imgIdx) => (
+                              <img
+                                key={`${q.id}-passage-img-${imgIdx}`}
+                                src={src}
+                                alt={`Hình bài đọc (${imgIdx + 1})`}
+                                referrerPolicy="no-referrer"
+                                className="max-h-56 w-auto max-w-full rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white p-1"
+                              />
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <article
+                      ref={(el) => {
+                        previewRefs.current[q.id] = el;
+                      }}
+                      className={`q-card-contain jf-card p-5 transition-colors ${
+                        missing ? 'border-[var(--amber)]/50' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                          <span className="font-mono font-bold text-[var(--accent)] tabular-nums">
+                            Câu {q.number}
+                          </span>
+                          {q.subNumber && q.subNumber !== q.number ? (
+                            <span className="font-mono text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                              (Question {q.subNumber})
+                            </span>
+                          ) : null}
+                          <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
+                          <span className="text-[var(--text-muted)]">
+                            {q.type === 'mcq'
+                              ? 'Trắc nghiệm'
+                              : q.type === 'multi_mcq'
+                                ? 'Nhiều lựa chọn'
+                                : q.type === 'true_false'
+                                  ? 'Đúng/Sai'
+                                  : 'Trả lời ngắn'}
+                          </span>
                         {q.detectedBy ? (
                           <>
                             <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
@@ -1150,7 +1232,8 @@ export function CreatorView({
                         {q.explanation}
                       </p>
                     ) : null}
-                  </article>
+                    </article>
+                  </div>
                 );
               })}
             </div>

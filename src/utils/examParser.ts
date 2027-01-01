@@ -149,9 +149,167 @@ function normalizeZipTargetPath(target: string): string {
  * Extract paragraphs with rich formatting flags (underline, bold, red/accent color, highlight, inline & VML images)
  * directly from Word's OOXML (word/document.xml) in exact document order.
  */
+async function flattenPngOnWhite(dataUrl: string): Promise<string> {
+  if (!dataUrl.startsWith('data:image/png')) return dataUrl;
+  if (typeof document === 'undefined') return dataUrl;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (!w || !h) {
+        resolve(dataUrl);
+        return;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      try {
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+type DetectedMediaKind = 'png' | 'jpeg' | 'gif' | 'webp' | 'bmp' | 'svg' | 'wmf' | 'emf' | 'gzip' | 'unknown';
+
+function detectMediaKind(buffer: ArrayBuffer): DetectedMediaKind {
+  const u8 = new Uint8Array(buffer);
+  if (u8.length < 4) return 'unknown';
+  // GZIP (.wmz / .emz)
+  if (u8[0] === 0x1f && u8[1] === 0x8b) return 'gzip';
+  // PNG
+  if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47) return 'png';
+  // JPEG
+  if (u8[0] === 0xff && u8[1] === 0xd8 && u8[2] === 0xff) return 'jpeg';
+  // GIF
+  if (u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x38) return 'gif';
+  // BMP
+  if (u8[0] === 0x42 && u8[1] === 0x4d) return 'bmp';
+  // WEBP
+  if (
+    u8.length >= 12 &&
+    u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
+    u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50
+  ) {
+    return 'webp';
+  }
+  // Placeable WMF (D7 CD C6 9A)
+  if (u8[0] === 0xd7 && u8[1] === 0xcd && u8[2] === 0xc6 && u8[3] === 0x9a) return 'wmf';
+  // Standard WMF (01 00 09 00 or 02 00 09 00)
+  if ((u8[0] === 0x01 || u8[0] === 0x02) && u8[1] === 0x00 && u8[2] === 0x09 && u8[3] === 0x00) {
+    return 'wmf';
+  }
+  // EMF (record type 1 + ' EMF' signature at offset 40)
+  if (
+    u8.length >= 44 &&
+    u8[0] === 0x01 && u8[1] === 0x00 && u8[2] === 0x00 && u8[3] === 0x00 &&
+    u8[40] === 0x20 && u8[41] === 0x45 && u8[42] === 0x4d && u8[43] === 0x46
+  ) {
+    return 'emf';
+  }
+  // Check SVG text header
+  const head = new TextDecoder('utf-8', { fatal: false }).decode(u8.slice(0, Math.min(256, u8.length))).trimStart().toLowerCase();
+  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'svg';
+  return 'unknown';
+}
+
+async function inflateGzipIfNeeded(rawBuffer: ArrayBuffer): Promise<ArrayBuffer> {
+  const u8 = new Uint8Array(rawBuffer);
+  if (u8.length < 2 || u8[0] !== 0x1f || u8[1] !== 0x8b) return rawBuffer;
+  if (typeof DecompressionStream === 'undefined') return rawBuffer;
+  try {
+    const stream = new Response(rawBuffer).body?.pipeThrough(new DecompressionStream('gzip'));
+    if (!stream) return rawBuffer;
+    return await new Response(stream).arrayBuffer();
+  } catch {
+    return rawBuffer;
+  }
+}
+
+async function convertVectorMetafileToDataUrl(
+  rawBuffer: ArrayBuffer,
+  maxWidth: number,
+  quality: number
+): Promise<string | null> {
+  if (rawBuffer.byteLength === 0 || rawBuffer.byteLength > 5_200_000) return null;
+  const inflated = await inflateGzipIfNeeded(rawBuffer);
+  if (inflated.byteLength === 0 || inflated.byteLength > 8_000_000) return null;
+
+  try {
+    const { convertMetafileToDataUrl, convertMetafileToSvgDataUrl } = await import(
+      'emf-converter'
+    );
+    const boundedMaxWidth = Math.max(200, Math.min(maxWidth, 1000));
+
+    // Attempt 1: Crisp antialiased raster cropped to ink bounds
+    try {
+      const png = await convertMetafileToDataUrl(inflated, {
+        maxWidth: boundedMaxWidth,
+        dpiScale: 2,
+        gdiAntialias: true,
+        viewport: 'bounds',
+      });
+      if (png) {
+        const flattened = await flattenPngOnWhite(png);
+        return await compressDataUrlImage(flattened, maxWidth, quality);
+      }
+    } catch {
+      // fall through to attempt 2
+    }
+
+    // Attempt 2: Use declared picture frame (recovers old WMF/EMF with unusual rclBounds)
+    try {
+      const pngFrame = await convertMetafileToDataUrl(inflated, {
+        maxWidth: boundedMaxWidth,
+        dpiScale: 1,
+        gdiAntialias: false,
+        viewport: 'frame',
+      });
+      if (pngFrame) {
+        const flattened = await flattenPngOnWhite(pngFrame);
+        return await compressDataUrlImage(flattened, maxWidth, quality);
+      }
+    } catch {
+      // fall through to SVG fallback
+    }
+
+    // Attempt 3: Pure vector SVG data URL (ideal for legacy MathType equations & line art)
+    try {
+      const svg = await convertMetafileToSvgDataUrl(inflated, {
+        maxWidth: boundedMaxWidth,
+      });
+      if (svg && svg.length < 220_000) return svg;
+    } catch {
+      // fall through
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function extractDocxParagraphs(
   arrayBuffer: ArrayBuffer
-): Promise<{ paragraphs: ParsedParagraph[]; imageCount: number; skippedVectorCount: number }> {
+): Promise<{
+  paragraphs: ParsedParagraph[];
+  imageCount: number;
+  convertedVectorCount: number;
+  skippedVectorCount: number;
+}> {
   const zip = await JSZip.loadAsync(arrayBuffer);
   const docXmlFile = zip.file('word/document.xml');
   if (!docXmlFile) {
@@ -172,9 +330,17 @@ async function extractDocxParagraphs(
     for (const rel of relNodes) {
       const id = rel.getAttribute('Id');
       const target = rel.getAttribute('Target');
-      const type = rel.getAttribute('Type') || '';
+      const type = (rel.getAttribute('Type') || '').toLowerCase();
       const targetMode = rel.getAttribute('TargetMode') || '';
-      if (id && target && type.toLowerCase().includes('image') && targetMode !== 'External') {
+      const hasMediaExt = /\.(?:png|jpe?g|gif|webp|svg|wmf|emf|wmz|emz|bmp|tif|tiff)$/i.test(
+        target || ''
+      );
+      if (
+        id &&
+        target &&
+        targetMode !== 'External' &&
+        (type.includes('image') || type.includes('picture') || hasMediaExt)
+      ) {
         relPathMap[id] = normalizeZipTargetPath(target);
       }
     }
@@ -182,6 +348,7 @@ async function extractDocxParagraphs(
 
   // Lazy load & compress only images that are actually referenced in document.xml
   const relMap: Record<string, string> = {};
+  let convertedVectorCount = 0;
   let skippedVectorCount = 0;
   const totalUniqueRefs = Object.keys(relPathMap).length;
   const targetMaxWidth = totalUniqueRefs > 12 ? 680 : totalUniqueRefs > 6 ? 780 : 900;
@@ -192,29 +359,55 @@ async function extractDocxParagraphs(
     const normalizedPath = relPathMap[rId];
     if (!normalizedPath) return null;
 
-    const ext = normalizedPath.split('.').pop()?.toLowerCase() || 'png';
-    if (ext === 'wmf' || ext === 'emf') {
-      skippedVectorCount++;
-      return null;
-    }
-
     const mediaFile = zip.file(normalizedPath);
     if (!mediaFile) return null;
 
-    const mime =
-      ext === 'jpg' || ext === 'jpeg'
-        ? 'image/jpeg'
-        : ext === 'gif'
-          ? 'image/gif'
-          : ext === 'webp'
-            ? 'image/webp'
-            : ext === 'svg'
-              ? 'image/svg+xml'
-              : 'image/png';
+    const ext = normalizedPath.split('.').pop()?.toLowerCase() || '';
+    const isVectorExt = ext === 'wmf' || ext === 'emf' || ext === 'wmz' || ext === 'emz';
+    const rawBuffer = await mediaFile.async('arraybuffer');
+    if (rawBuffer.byteLength === 0 || rawBuffer.byteLength > 5_200_000) return null;
 
-    const base64 = await mediaFile.async('base64');
-    // Guard against absurd raw binaries (>5MB) crashing canvas
-    if (base64.length > 6_800_000) return null;
+    const detectedKind = detectMediaKind(rawBuffer);
+    if (
+      isVectorExt ||
+      detectedKind === 'wmf' ||
+      detectedKind === 'emf' ||
+      detectedKind === 'gzip'
+    ) {
+      const converted = await convertVectorMetafileToDataUrl(
+        rawBuffer,
+        targetMaxWidth,
+        targetQuality
+      );
+      if (!converted) {
+        skippedVectorCount++;
+        return null;
+      }
+      convertedVectorCount++;
+      relMap[rId] = converted;
+      return converted;
+    }
+
+    const mime =
+      detectedKind === 'jpeg' || ext === 'jpg' || ext === 'jpeg'
+        ? 'image/jpeg'
+        : detectedKind === 'gif' || ext === 'gif'
+          ? 'image/gif'
+          : detectedKind === 'webp' || ext === 'webp'
+            ? 'image/webp'
+            : detectedKind === 'bmp' || ext === 'bmp'
+              ? 'image/bmp'
+              : detectedKind === 'svg' || ext === 'svg'
+                ? 'image/svg+xml'
+                : 'image/png';
+
+    const bytes = new Uint8Array(rawBuffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    const base64 = btoa(binary);
     const rawDataUrl = `data:${mime};base64,${base64}`;
     const compressed =
       mime === 'image/svg+xml' || mime === 'image/gif'
@@ -223,6 +416,8 @@ async function extractDocxParagraphs(
     relMap[rId] = compressed;
     return compressed;
   };
+
+
 
   const paragraphs: ParsedParagraph[] = [];
   let imageCount = 0;
@@ -266,13 +461,32 @@ async function extractDocxParagraphs(
     return { bold, underline, isRedOrAccent, highlighted };
   };
 
-  const extractImagesFromElement = async (node: Element): Promise<string[]> => {
+  const extractImagesFromElement = async (
+    node: Element,
+    allowFallback = true
+  ): Promise<string[]> => {
     const found: string[] = [];
     const seenIds = new Set<string>();
 
-    const walkForImages = async (el: Element) => {
-      // Skip mc:Fallback to prevent extracting the same drawing twice
-      if (el.localName === 'Fallback' || el.localName === 'txbxContent') return;
+    const walkForImages = async (el: Element, includeTxbx: boolean) => {
+      if (!includeTxbx && el.localName === 'txbxContent') return;
+
+      if (el.localName === 'AlternateContent') {
+        const choice = Array.from(el.children).find((c) => c.localName === 'Choice');
+        const fallback = Array.from(el.children).find((c) => c.localName === 'Fallback');
+        const before = found.length;
+        if (choice) {
+          await walkForImages(choice, includeTxbx);
+        }
+        // Crucial for legacy Word files: if mc:Choice has only a DrawingML vector shape (no blip),
+        // mc:Fallback often holds the rendered <w:pict><v:shape><v:imagedata r:id="..."/> (WMF/EMF/PNG)!
+        if (found.length === before && fallback && allowFallback) {
+          await walkForImages(fallback, includeTxbx);
+        }
+        return;
+      }
+
+      if (el.localName === 'Fallback' && !allowFallback) return;
 
       if (el.localName === 'blip') {
         const rId = getAttrAnyNs(el, 'embed') || getAttrAnyNs(el, 'link');
@@ -285,7 +499,11 @@ async function extractDocxParagraphs(
       }
 
       if (el.localName === 'imagedata') {
-        const rId = getAttrAnyNs(el, 'id') || getAttrAnyNs(el, 'relid');
+        const rId =
+          getAttrAnyNs(el, 'id') ||
+          getAttrAnyNs(el, 'relid') ||
+          el.getAttribute('r:id') ||
+          el.getAttribute('o:relid');
         if (rId && !seenIds.has(rId)) {
           seenIds.add(rId);
           const dataUrl = await resolveImage(rId);
@@ -295,11 +513,14 @@ async function extractDocxParagraphs(
       }
 
       for (const child of Array.from(el.children)) {
-        await walkForImages(child);
+        await walkForImages(child, includeTxbx);
       }
     };
 
-    await walkForImages(node);
+    await walkForImages(node, false);
+    if (found.length === 0) {
+      await walkForImages(node, true);
+    }
     return found;
   };
 
@@ -347,16 +568,18 @@ async function extractDocxParagraphs(
       }
 
       if (name === 'AlternateContent') {
+        const beforeImgs = currentSeg().images.length;
         const choice = Array.from(el.children).find((c) => c.localName === 'Choice');
+        const fallback = Array.from(el.children).find((c) => c.localName === 'Fallback');
         if (choice) {
           await walkInlineNode(choice);
-        } else {
-          for (const child of Array.from(el.children)) {
-            if (child.localName === 'Fallback') {
-              for (const fc of Array.from(child.children)) {
-                await walkInlineNode(fc);
-              }
-            }
+        }
+        // If Choice didn't yield any image (e.g. old vector shape or equation wrapper), extract Fallback images!
+        if (currentSeg().images.length === beforeImgs && fallback) {
+          const fbImgs = await extractImagesFromElement(fallback, true);
+          if (fbImgs.length > 0) {
+            currentSeg().images.push(...fbImgs);
+            imageCount += fbImgs.length;
           }
         }
         return;
@@ -403,7 +626,9 @@ async function extractDocxParagraphs(
             const rawCells = cells.map((tc) => normalizeWhitespace(tc.textContent || ''));
             const hasDrawingInRow =
               row.getElementsByTagNameNS('*', 'blip').length > 0 ||
-              row.getElementsByTagNameNS('*', 'imagedata').length > 0;
+              row.getElementsByTagNameNS('*', 'imagedata').length > 0 ||
+              row.getElementsByTagNameNS('*', 'pict').length > 0 ||
+              row.getElementsByTagNameNS('*', 'object').length > 0;
             const looksLikeOptionRow = rawCells.some((c) =>
               /^\*?[A-H]\s*[\.\)\:\/]\s*/i.test(c)
             );
@@ -458,7 +683,7 @@ async function extractDocxParagraphs(
     await walkContainer(body);
   }
 
-  return { paragraphs, imageCount, skippedVectorCount };
+  return { paragraphs, imageCount, convertedVectorCount, skippedVectorCount };
 }
 
 /**
@@ -970,13 +1195,50 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
     formatNotes.add('Đã nhận diện bảng đáp án cuối đề');
   }
 
-  const sectionHeaderRegex =
-    /^(?:\*{0,2})\s*(?:PHẦN|PART)\s+([IVX\d]+)\s*(?:[\.\:\-–]\s*(.*)|$)/i;
+  const partSectionRegex =
+    /^(?:\*{0,2})\s*(?:PHẦN|PART|SECTION|BÀI)\s+([IVXLC]+|\d+)\s*(?:\*{0,2})\s*(?:[\.\:\-–\)]\s*(.*)|$)/i;
+  // Standalone Roman numeral section headers common in English & Vietnamese exams:
+  // "I. LISTENING", "II. Read the following passage...", "III. READING", "IV. Mark the letter..."
+  // Guard against pronoun "I", "I.e.", "V.v.", "V.d."
+  const romanSectionRegex =
+    /^(?:\*{0,2})\s*(I{1,3}|IV|VI{0,3}|IX|XI{0,3}|XIV|XV|XVI{0,3}|XIX|XX)\s*(?:\*{0,2})\s*([\.\:\)\-–])\s*(?:\*{0,2})\s*(.*)$/;
+  const readingInstructionStarterRegex =
+    /^(?:\*{0,2})\s*(?:Read\s+the\s+following\s+(?:passage|text|article|advertisement|announcement|leaflet|email|letter|dialogue|conversation|notice|brochure|story|report|extract)|Mark\s+the\s+letter\s+[A-H]|Choose\s+the\s+(?:best|correct|most\s+suitable)\s+(?:answer|option|word|phrase|sentence)|Fill\s+in\s+(?:each|the)\s+(?:blank|gap)|Complete\s+the\s+(?:following\s+)?(?:passage|sentences?|dialogue|text)|Đọc\s+(?:kỹ\s+)?(?:đoạn\s*văn|bài\s*đọc|văn\s*bản)|Hoàn\s+thành\s+(?:đoạn\s*văn|câu)|Chọn\s+đáp\s+án\s+đúng\s+cho\s+(?:các\s+câu|mỗi\s+câu)|Task\s+\d+\s*[:\.\-–]|Exercise\s+\d+\s*[:\.\-–])/i;
+  const topBannerIgnoreRegex =
+    /^(?:\*{0,2})\s*(?:SỞ\s+GD|TRƯỜNG\s+(?:THPT|THCS|TIỂU\s+HỌC|ĐẠI\s+HỌC)|BỘ\s+GIÁO\s+DỤC|KỲ\s+THI|ĐỀ\s+(?:KIỂM\s+TRA|THI|CHÍNH\s+THỨC|MINH\s+HỌA)|MÔN\s*[:\-]|THỜI\s+GIAN\s+LÀM\s+BÀI|MÃ\s+ĐỀ|HỌ\s+VÀ\s+TÊN|SỐ\s+BÁO\s+DANH|LỚP\s*[:\-]|Đề\s+gồm\s+có|-{3,}|_{4,}|={3,}|PHỤ\s+LỤC)/i;
+
+  const detectSectionHeader = (line: string): string | null => {
+    const cleanLine = line.replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
+    if (!cleanLine || cleanLine.length > 260) return null;
+
+    if (partSectionRegex.test(cleanLine)) {
+      return cleanLine;
+    }
+
+    const rm = cleanLine.match(romanSectionRegex);
+    if (rm) {
+      const roman = rm[1];
+      const sep = rm[2];
+      const rest = (rm[3] || '').trim();
+      // Exclude abbreviations like "I.e.", "V.v.", "V.d."
+      if (roman === 'I' && /^e\b/i.test(rest)) return null;
+      if (roman === 'V' && /^(?:v|d)\b/i.test(rest)) return null;
+      // Avoid mistaking single "X." in math variable or bullet for section header unless uppercase/title text follows
+      if (sep === '.' && roman.length === 1 && rest.length > 0 && rest.length < 3) return null;
+      if (roman.length === 1 && rest.length > 0 && !/^[A-ZÀ-Ỹ"“‘(\[]/.test(rest)) return null;
+      return cleanLine;
+    }
+
+    return null;
+  };
+
   // Require real punctuation separator after question number (prevents prose like "Câu 1 đã cho biết..." from splitting!)
   const questionStartRegex =
     /^(?:\*{0,2})\s*(?:Câu|Bài|Question)\s*(\d{1,3})\s*(?:\([^)]{1,24}\))?\s*(?:\*{0,2})\s*([\.\:\)\-])\s*(?:\*{0,2})\s*(.*)$/i;
   const questionBareHeaderRegex =
     /^(?:\*{0,2})\s*(?:Câu|Bài|Question|Q)\s*(\d{1,3})\s*(?:\([^)]{1,24}\))?\s*(?:\*{0,2})\s*(\[[A-Za-zÀ-ỹ0-9_/\s]{1,12}\].*)?$/i;
+  const questionNoPunctStartRegex =
+    /^(?:\*{0,2})\s*(?:Question|Câu)\s+(\d{1,3})\s+([A-ZÀ-Ỹ"“‘\[_].+)$/i;
   const qShortStartRegex =
     /^(?:\*{0,2})\s*Q\s*(\d{1,3})\s*(?:\([^)]{1,24}\))?\s*([\.\:\)])\s*(.*)$/;
   const numericStartRegex = /^(\d{1,3})\s*([\.\)])\s+(.+)$/;
@@ -989,14 +1251,15 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
     /^(?:\*{0,2})\s*(?:Đáp\s*án|Đáp\s*số|Trả\s*lời|Kết\s*quả|Answer|Key|ĐA)\s*[\:\-\.]?\s*(?:\*{0,2})$/i;
 
   // Pre-scan: does the exam use explicit "Câu N:" / "Bài N." / "Question N:" headers?
-  // When true, NEVER split on bare numeric lines like "1.", "2.", "3." inside prompts or solutions!
+  // When true, NEVER split on bare numeric lines like "1.", "2.", "3." inside prompts, passages or solutions!
   let explicitQuestionHeaderCount = 0;
   for (const p of trimmedParagraphs) {
     const l = normalizeWhitespace(p.text);
     if (
       questionStartRegex.test(l) ||
       qShortStartRegex.test(l) ||
-      questionBareHeaderRegex.test(l)
+      questionBareHeaderRegex.test(l) ||
+      questionNoPunctStartRegex.test(l)
     ) {
       explicitQuestionHeaderCount++;
     }
@@ -1004,7 +1267,12 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
   const hasExplicitQuestionKeywords = explicitQuestionHeaderCount >= 1;
 
   let currentSection: string | undefined;
+  let currentGroupId: string | undefined;
   let currentSectionType: QuestionType | null = null;
+  let currentPassageLines: string[] = [];
+  let currentPassageImages: string[] = [];
+  let attachedImagesGroupIds = new Set<string>();
+  let collectingPassage = false;
   let currentQ: ExamQuestion | null = null;
   let inExplanation = false;
   let awaitingInlineAnswer = false;
@@ -1057,8 +1325,8 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       }
     }
 
-    // Apply trailing answer key map if question still lacks key
-    const mapped = answerMap[q.number];
+    // Apply trailing answer key map if question still lacks key (try original subNumber if distinct, else global number)
+    const mapped = answerMap[q.number] ?? (q.subNumber ? answerMap[q.subNumber] : undefined);
     if (mapped) {
       if (q.options.length >= 2 && resolvedCorrect.size === 0) {
         if (mapped.type === 'multi_mcq') {
@@ -1122,41 +1390,72 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
 
     if (!rawLine && !hasImages) continue;
 
-    // 1. Check Section Header
-    const secMatch = rawLine.match(sectionHeaderRegex);
-    if (secMatch) {
+    // 1. Check Section / Roman Numeral Header ("PHẦN I", "PART II", "I. LISTENING", "II. Read the following passage...")
+    const detectedSection = detectSectionHeader(rawLine);
+    if (detectedSection) {
       if (currentQ) {
         finalizeQuestion(currentQ);
         currentQ = null;
       }
       pendingImages = [];
-      currentSection = rawLine.replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
+      currentPassageLines = [];
+      currentPassageImages = [];
+      currentGroupId = makeId('grp');
+      currentSection = detectedSection;
+      collectingPassage = true;
       const lower = currentSection.toLowerCase();
       if (lower.includes('đúng sai') || lower.includes('đúng/sai') || lower.includes('true/false')) {
         currentSectionType = 'true_false';
       } else if (lower.includes('trả lời ngắn') || lower.includes('điền') || lower.includes('short')) {
         currentSectionType = 'short_answer';
-      } else if (lower.includes('trắc nghiệm') || lower.includes('nhiều lựa chọn') || lower.includes('phần i')) {
+      } else if (lower.includes('trắc nghiệm') || lower.includes('nhiều lựa chọn') || lower.includes('mark the letter') || lower.includes('choose the')) {
         currentSectionType = 'mcq';
       } else {
         currentSectionType = null;
       }
+      if (hasImages) {
+        currentPassageImages.push(...para.images);
+      }
+      formatNotes.add('Đã tách nhóm bài đọc / mục số La Mã');
       inExplanation = false;
       awaitingInlineAnswer = false;
       lastPromptLineEndedWithColon = false;
       continue;
     }
 
-    // 2. Check Question Start ("Câu 1:", "Câu 1: [SAQ]", "Bài 2.", or numeric "1." when exam has no explicit "Câu" headers)
+    // 1b. Anti-glue: standalone reading/task instruction line after an answered question starts a new reading group!
+    if (
+      currentQ &&
+      (currentQ.options.length >= 2 || currentQ.tfItems.length >= 2 || Boolean(currentQ.shortAnswer)) &&
+      readingInstructionStarterRegex.test(rawLine)
+    ) {
+      finalizeQuestion(currentQ);
+      currentQ = null;
+      pendingImages = [];
+      currentGroupId = makeId('grp');
+      currentSection = rawLine.replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
+      currentPassageLines = [];
+      currentPassageImages = hasImages ? [...para.images] : [];
+      collectingPassage = true;
+      currentSectionType = /mark\s+the\s+letter|choose\s+the/i.test(rawLine) ? 'mcq' : null;
+      formatNotes.add('Đã tách nhóm bài đọc / hướng dẫn mới');
+      inExplanation = false;
+      awaitingInlineAnswer = false;
+      lastPromptLineEndedWithColon = false;
+      continue;
+    }
+
+    // 2. Check Question Start ("Câu 1:", "Question 1.", "Question 1 ...", or numeric "1." when exam has no explicit headers)
     const explicitMatch =
       rawLine.match(questionStartRegex) ||
       rawLine.match(qShortStartRegex) ||
-      rawLine.match(questionBareHeaderRegex);
+      rawLine.match(questionBareHeaderRegex) ||
+      rawLine.match(questionNoPunctStartRegex);
 
     let parsedStart: { num: number; rest: string } | null = null;
     if (explicitMatch) {
       const num = parseInt(explicitMatch[1], 10);
-      // Group 3 holds rest for questionStartRegex/qShortStartRegex, group 2 for bare header
+      // Group 3 holds rest for questionStartRegex/qShortStartRegex, group 2 for bare/no-punct header
       const rest = (explicitMatch.length >= 4 ? explicitMatch[3] : explicitMatch[2]) || '';
       parsedStart = { num, rest };
     } else if (!hasExplicitQuestionKeywords && !inExplanation) {
@@ -1165,14 +1464,16 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         const num = parseInt(nm[1], 10);
         const rest = nm[3] || '';
         if (!currentQ) {
-          if (num <= 200) parsedStart = { num, rest };
+          // Don't prematurely split numbered paragraphs inside a reading passage if a passage started
+          if (num <= 200 && !(collectingPassage && currentPassageLines.length > 0 && /_{3,}/.test(rest))) {
+            parsedStart = { num, rest };
+          }
         } else {
-          const expected: number = currentQ.number + 1;
+          const expected: number = (currentQ.subNumber ?? currentQ.number) + 1;
           const currentHasBodyOrOptions =
             currentQ.options.length >= 2 ||
             currentQ.tfItems.length >= 2 ||
             Boolean(currentQ.shortAnswer);
-          // Avoid splitting a numbered sub-list inside a question prompt (e.g. "Chọn các ý đúng:\n1. ...\n2. ...")
           const looksLikeSubList =
             !currentHasBodyOrOptions && (lastPromptLineEndedWithColon || /\b1[\.\)]\s/.test(currentQ.prompt));
           if (num === expected && !looksLikeSubList && currentQ.prompt.length > 0) {
@@ -1199,10 +1500,21 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       correctSetByQ[id] = new Set();
       forcedMultiByQ[id] = forcedType === 'multi_mcq';
       boldOptionTracker[id] = new Set();
+
+      const passageText = currentPassageLines.length > 0 ? currentPassageLines.join('\n').trim() : undefined;
+      const shouldAttachPassageImgs =
+        Boolean(currentGroupId) &&
+        currentPassageImages.length > 0 &&
+        !attachedImagesGroupIds.has(currentGroupId!);
+
       currentQ = {
         id,
         number: num || questions.length + 1,
+        subNumber: num || undefined,
+        groupId: currentGroupId,
         section: currentSection,
+        passage: passageText,
+        passageImages: shouldAttachPassageImgs ? currentPassageImages.slice(0, 4) : undefined,
         type: forcedType || currentSectionType || 'mcq',
         prompt: rest,
         options: [],
@@ -1213,6 +1525,9 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
         explanation: '',
         detectedBy: null,
       };
+      if (shouldAttachPassageImgs && currentGroupId) {
+        attachedImagesGroupIds.add(currentGroupId);
+      }
       if (pendingImages.length > 0) {
         appendImagesToQuestion(currentQ, pendingImages);
         pendingImages = [];
@@ -1225,10 +1540,13 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       lastTarget = 'prompt';
       lastPromptLineEndedWithColon = /:\s*$/.test(rest);
 
-      // Check if options are inline right on the question line (supports 2+ options OR "Câu 1: ...? A. ...")
+      // Check if options are inline right on the question line (supports "Question 1. A. ... B. ..." too!)
       if (rest && forcedType !== 'short_answer' && currentSectionType !== 'true_false') {
         const inlineOpts = splitInlineMcqOptions(rest, { allowSingleAtEnd: true });
-        if (inlineOpts.length >= 2 || (inlineOpts.length === 1 && inlineOpts[0].label === 'A' && inlineOpts[0].startIdx > 0)) {
+        if (
+          inlineOpts.length >= 2 ||
+          (inlineOpts.length === 1 && inlineOpts[0].label === 'A')
+        ) {
           currentQ.prompt = rest.slice(0, inlineOpts[0].startIdx).trim();
           const offsetInPara = para.text.indexOf(rest);
           for (const opt of inlineOpts) {
@@ -1276,9 +1594,25 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       continue;
     }
 
-    // If an image appears immediately after a section header before Câu 1, keep it for the next question
+    // Collect reading passage / stimulus text appearing before the first Question/Câu in a section
     if (!currentQ) {
-      if (hasImages && currentSection) {
+      if (rawLine && topBannerIgnoreRegex.test(rawLine) && !currentSection) {
+        continue;
+      }
+      if (!currentSection && readingInstructionStarterRegex.test(rawLine)) {
+        currentGroupId = makeId('grp');
+        currentSection = rawLine.replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
+        collectingPassage = true;
+        if (hasImages) currentPassageImages.push(...para.images);
+        formatNotes.add('Đã tách nhóm bài đọc / hướng dẫn mới');
+        continue;
+      }
+      if (collectingPassage || currentSection) {
+        if (rawLine) currentPassageLines.push(rawLine);
+        if (hasImages) currentPassageImages.push(...para.images);
+        continue;
+      }
+      if (hasImages) {
         pendingImages.push(...para.images);
       }
       continue;
@@ -1557,9 +1891,13 @@ function coreParseParagraphs(paragraphs: ParsedParagraph[], sourceFormatHint: st
       q.correctOptions = Array.from(new Set(q.correctOptions)).sort((a, b) => a.localeCompare(b));
     }
 
-    // Fallback sequential index if original number was duplicated
-    if (idx > 0 && questions[idx - 1].number === q.number) {
-      q.number = idx + 1;
+    // Ensure unique sequential global numbering when Roman numeral sections restart at Question 1
+    const hasDuplicateNums = new Set(questions.map((item) => item.number)).size < questions.length;
+    if (hasDuplicateNums || q.number !== idx + 1) {
+      if (q.subNumber === undefined) q.subNumber = q.number;
+      if (hasDuplicateNums) {
+        q.number = idx + 1;
+      }
     }
   });
 
@@ -1588,15 +1926,20 @@ export function parsePlainTextToQuestions(text: string): ParseResult {
 export async function parseDocxToQuestions(file: File): Promise<ParseResult> {
   const arrayBuffer = await file.arrayBuffer();
   try {
-    const { paragraphs, imageCount, skippedVectorCount } = await extractDocxParagraphs(arrayBuffer);
+    const { paragraphs, imageCount, convertedVectorCount, skippedVectorCount } =
+      await extractDocxParagraphs(arrayBuffer);
     const hints = ['Đã đọc định dạng gốc từ file Word (.docx)'];
     if (imageCount > 0) {
-      hints.push(`Đã trích xuất & tự động nén ${imageCount} ảnh minh họa`);
+      hints.push(
+        convertedVectorCount > 0
+          ? `Đã trích xuất & tự động nén ${imageCount} ảnh (gồm ${convertedVectorCount} ảnh/công thức WMF/EMF đã tự chuyển sang ảnh hiển thị)`
+          : `Đã trích xuất & tự động nén ${imageCount} ảnh minh họa`
+      );
     }
     const result = coreParseParagraphs(paragraphs, hints);
     if (skippedVectorCount > 0) {
       result.warnings.unshift(
-        `Có ${skippedVectorCount} ảnh vector kiểu cũ (WMF/EMF - thường là công thức MathType) không hiển thị trực tiếp trên trình duyệt. Bạn có thể chuyển chúng sang PNG hoặc gõ lại bằng văn bản.`
+        `Có ${skippedVectorCount} ảnh vector (WMF/EMF) bị lỗi hoặc quá lớn nên không thể tự động chuyển đổi.`
       );
     }
     if (result.questions.length > 0) {
@@ -1653,6 +1996,29 @@ export function shuffleArray<T>(arr: T[]): T[] {
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
+}
+
+/**
+ * Shuffle exam questions while keeping questions sharing the same reading passage groupId together in order.
+ */
+export function shuffleQuestionGroups(questions: ExamQuestion[]): ExamQuestion[] {
+  const groups: ExamQuestion[][] = [];
+  const groupMap = new Map<string, ExamQuestion[]>();
+  for (const q of questions) {
+    if (q.groupId) {
+      const existing = groupMap.get(q.groupId);
+      if (existing) {
+        existing.push(q);
+      } else {
+        const list = [q];
+        groupMap.set(q.groupId, list);
+        groups.push(list);
+      }
+    } else {
+      groups.push([q]);
+    }
+  }
+  return shuffleArray(groups).flat();
 }
 
 export function gradeExamAttempt(

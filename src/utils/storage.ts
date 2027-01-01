@@ -7,6 +7,8 @@ const KEYS = {
   FONT_SCALE: 'azotavippro_font_scale_v1',
   VIEW_PREF: 'azotavippro_runner_mode_v1',
   THEME: 'azotavippro_theme_v1',
+  READ_NOTIFS: 'testlqd_read_notifs_v1',
+  SEEN_WELCOME: 'testlqd_seen_welcome_v1',
 } as const;
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -98,6 +100,33 @@ export function loadTheme(): 'light' | 'dark' {
 export function saveTheme(theme: 'light' | 'dark'): void {
   try {
     window.localStorage.setItem(KEYS.THEME, theme);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadReadNotificationIds(): string[] {
+  const list = safeRead<unknown>(KEYS.READ_NOTIFS, []);
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+}
+
+export function saveReadNotificationIds(ids: string[]): void {
+  safeWrite(KEYS.READ_NOTIFS, Array.from(new Set(ids)).slice(-300));
+}
+
+export function loadSeenWelcomeVersion(): number {
+  try {
+    const raw = window.localStorage.getItem(KEYS.SEEN_WELCOME);
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveSeenWelcomeVersion(version: number): void {
+  try {
+    window.localStorage.setItem(KEYS.SEEN_WELCOME, String(Math.max(0, Math.floor(version))));
   } catch {
     // ignore
   }

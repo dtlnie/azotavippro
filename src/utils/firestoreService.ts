@@ -22,6 +22,7 @@ import {
 } from '../firebase';
 import type {
   AdminUserRecord,
+  AppNotification,
   CollaboratorRecord,
   CtvPermissions,
   Exam,
@@ -30,8 +31,10 @@ import type {
   FeedbackCategory,
   FeedbackLetter,
   FeedbackStatus,
+  NotificationTargetType,
   RemoteAttempt,
   UserRole,
+  WelcomeSetting,
 } from '../types/exam';
 import { compressDataUrlImage, estimateJsonByteSize } from './imageCompress';
 
@@ -94,7 +97,24 @@ function sanitizeQuestionsForFirestore(questions: ExamQuestion[]): ExamQuestion[
         .sort()
         .slice(0, 8);
     }
+    if (typeof q.subNumber === 'number' && Number.isFinite(q.subNumber) && q.subNumber > 0) {
+      clean.subNumber = Math.round(q.subNumber);
+    }
+    if (q.groupId && typeof q.groupId === 'string') {
+      clean.groupId = clampStr(q.groupId, 64);
+    }
     if (q.section) clean.section = clampStr(q.section, 250);
+    if (q.passage && typeof q.passage === 'string' && q.passage.trim()) {
+      clean.passage = clampStr(q.passage, 6000);
+    }
+    if (Array.isArray(q.passageImages) && q.passageImages.length > 0) {
+      const validPassageImages = q.passageImages
+        .filter((im): im is string => typeof im === 'string' && im.length > 0)
+        .slice(0, 4);
+      if (validPassageImages.length > 0) {
+        clean.passageImages = validPassageImages;
+      }
+    }
     const rawImages =
       Array.isArray(q.images) && q.images.length > 0
         ? q.images.filter((im): im is string => typeof im === 'string' && im.length > 0).slice(0, 6)
@@ -119,6 +139,9 @@ async function compressQuestionImages(questions: ExamQuestion[]): Promise<ExamQu
     } else if (q.image) {
       totalImages += 1;
     }
+    if (Array.isArray(q.passageImages) && q.passageImages.length > 0) {
+      totalImages += q.passageImages.length;
+    }
     totalImages += (q.options || []).filter((o) => o.image).length;
   }
   const maxW = totalImages > 15 ? 620 : totalImages > 8 ? 760 : 900;
@@ -137,6 +160,13 @@ async function compressQuestionImages(questions: ExamQuestion[]): Promise<ExamQu
         next.image = compressedList[0];
       } else if (q.image && q.image.startsWith('data:image/')) {
         next.image = await compressDataUrlImage(q.image, maxW, qual);
+      }
+      if (Array.isArray(q.passageImages) && q.passageImages.length > 0) {
+        next.passageImages = await Promise.all(
+          q.passageImages.map((im) =>
+            im.startsWith('data:image/') ? compressDataUrlImage(im, maxW, qual) : im
+          )
+        );
       }
       if (q.options?.some((o) => o.image && o.image.startsWith('data:image/'))) {
         next.options = await Promise.all(
@@ -826,5 +856,145 @@ export async function deleteFeedbackFromFirestore(feedbackId: string): Promise<v
     await deleteDoc(doc(db, 'feedbacks', feedbackId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==========================================
+// Admin Notifications Inbox & Welcome Settings
+// ==========================================
+
+export async function fetchNotifications(): Promise<AppNotification[]> {
+  const path = 'notifications';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(40));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const targetType: NotificationTargetType = data.targetType === 'user' ? 'user' : 'all';
+      return {
+        id: String(data.id || d.id),
+        title: String(data.title || ''),
+        body: String(data.body || ''),
+        targetType,
+        targetStudentName: String(data.targetStudentName || ''),
+        targetStudentClass: String(data.targetStudentClass || ''),
+        createdBy: String(data.createdBy || ''),
+        createdAt: toMillis(data.createdAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createNotification(params: {
+  title: string;
+  body: string;
+  targetType: NotificationTargetType;
+  targetStudentName?: string;
+  targetStudentClass?: string;
+  createdBy: string;
+}): Promise<AppNotification> {
+  const title = clampStr(params.title, 160);
+  const body = clampStr(params.body, 2000);
+  if (!title) throw new Error('Vui lòng nhập tiêu đề thông báo.');
+  if (!body) throw new Error('Vui lòng nhập nội dung thông báo.');
+  const targetStudentName =
+    params.targetType === 'user' ? clampStr(params.targetStudentName || '', 80) : '';
+  const targetStudentClass =
+    params.targetType === 'user' ? clampStr(params.targetStudentClass || '', 40) : '';
+  if (params.targetType === 'user' && !targetStudentName) {
+    throw new Error('Vui lòng chọn hoặc nhập tên người nhận.');
+  }
+
+  const notifId = safeId('notif');
+  const path = `notifications/${notifId}`;
+  try {
+    await setDoc(doc(db, 'notifications', notifId), {
+      id: notifId,
+      title,
+      body,
+      targetType: params.targetType,
+      targetStudentName,
+      targetStudentClass,
+      createdBy: clampStr(params.createdBy, 128),
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id: notifId,
+      title,
+      body,
+      targetType: params.targetType,
+      targetStudentName,
+      targetStudentClass,
+      createdBy: params.createdBy,
+      createdAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteNotification(notifId: string): Promise<void> {
+  const path = `notifications/${notifId}`;
+  try {
+    await deleteDoc(doc(db, 'notifications', notifId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchWelcomeSetting(): Promise<WelcomeSetting | null> {
+  const path = 'settings/welcome';
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'welcome'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      enabled: data.enabled === true,
+      title: String(data.title || ''),
+      body: String(data.body || ''),
+      version: Math.max(1, Math.floor(Number(data.version) || 1)),
+      updatedBy: String(data.updatedBy || ''),
+      updatedAt: toMillis(data.updatedAt),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveWelcomeSetting(params: {
+  enabled: boolean;
+  title: string;
+  body: string;
+  version: number;
+  updatedBy: string;
+}): Promise<WelcomeSetting> {
+  const title = clampStr(params.title, 160);
+  const body = clampStr(params.body, 2000);
+  const version = Math.max(1, Math.min(1_000_000, Math.floor(params.version || 1)));
+  if (params.enabled && (!title || !body)) {
+    throw new Error('Khi bật lời chào lần đầu, vui lòng nhập đầy đủ tiêu đề và nội dung.');
+  }
+  const path = 'settings/welcome';
+  try {
+    await setDoc(doc(db, 'settings', 'welcome'), {
+      enabled: Boolean(params.enabled),
+      title,
+      body,
+      version,
+      updatedBy: clampStr(params.updatedBy, 128),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      enabled: Boolean(params.enabled),
+      title,
+      body,
+      version,
+      updatedBy: params.updatedBy,
+      updatedAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -259,6 +260,11 @@ const QuestionCard = memo(function QuestionCard({
           <span className="font-mono font-bold text-[var(--accent)] tabular-nums text-[13px] sm:text-sm">
             Câu {displayIndex + 1}
           </span>
+          {question.subNumber && question.subNumber !== question.number ? (
+            <span className="font-mono text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+              (Q.{question.subNumber})
+            </span>
+          ) : null}
           <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
           <span className="text-[var(--text-muted)]">
             {question.type === 'mcq'
@@ -1105,6 +1111,16 @@ export function ExamRunner({
     [currentIndex, flaggedEntries]
   );
 
+  const groupPassageImagesMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const q of exam.questions) {
+      if (q.groupId && Array.isArray(q.passageImages) && q.passageImages.length > 0 && !map.has(q.groupId)) {
+        map.set(q.groupId, q.passageImages);
+      }
+    }
+    return map;
+  }, [exam.questions]);
+
   const activeQuestion = orderedQuestions[currentIndex];
 
   const paletteContent = (
@@ -1376,17 +1392,60 @@ export function ExamRunner({
                 </div>
               ) : (
                 visibleQuestionEntries.map(({ q, idx }, listIdx) => {
-                  const prevSection =
-                    listIdx > 0 ? visibleQuestionEntries[listIdx - 1].q.section : undefined;
+                  const prevQ = listIdx > 0 ? visibleQuestionEntries[listIdx - 1].q : undefined;
                   const showSectionHeader =
-                    !reviewFlaggedOnly && q.section && q.section !== prevSection;
+                    !reviewFlaggedOnly && q.section && q.section !== prevQ?.section;
+                  const isNewGroup =
+                    !reviewFlaggedOnly &&
+                    Boolean(
+                      (q.groupId && q.groupId !== prevQ?.groupId) ||
+                        (!q.groupId && q.passage && q.passage !== prevQ?.passage)
+                    );
+                  const passageImages =
+                    (q.passageImages && q.passageImages.length > 0
+                      ? q.passageImages
+                      : q.groupId
+                        ? groupPassageImagesMap.get(q.groupId)
+                        : undefined) || [];
+                  const showPassageCard =
+                    isNewGroup && Boolean(q.passage?.trim() || passageImages.length > 0);
 
                   return (
                     <div key={q.id}>
                       {showSectionHeader ? (
-                        <h2 className="mb-2 sm:mb-3 mt-1.5 sm:mt-2 text-xs sm:text-sm font-bold text-[var(--text-secondary)] px-1">
+                        <h2 className="mb-2 sm:mb-2.5 mt-2 sm:mt-3 text-xs sm:text-sm font-extrabold text-[var(--accent)] px-1 tracking-tight">
                           {q.section}
                         </h2>
+                      ) : null}
+                      {showPassageCard ? (
+                        <div className="mb-2.5 sm:mb-3.5 p-3.5 sm:p-5 rounded-[12px] bg-[var(--accent-soft)]/45 border border-[var(--accent)]/25 space-y-2.5">
+                          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent)]">
+                            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                            <span>Bài đọc / Ngữ liệu</span>
+                          </div>
+                          {q.passage?.trim() ? (
+                            <p className="text-[13px] sm:text-[14.5px] text-[var(--text-primary)] leading-relaxed whitespace-pre-line">
+                              {q.passage}
+                            </p>
+                          ) : null}
+                          {passageImages.length > 0 ? (
+                            <div
+                              className={`grid gap-2 sm:gap-3 ${
+                                passageImages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                              }`}
+                            >
+                              {passageImages.map((src, imgIdx) => (
+                                <img
+                                  key={`${q.id}-pimg-${imgIdx}`}
+                                  src={src}
+                                  alt={`Hình bài đọc (${imgIdx + 1})`}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-60 sm:max-h-72 w-auto max-w-full rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white p-1"
+                                />
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
                       ) : null}
                       <QuestionCard
                         question={q}
@@ -1453,10 +1512,49 @@ export function ExamRunner({
           ) : activeQuestion ? (
             <div className="space-y-3 sm:space-y-4">
               {activeQuestion.section ? (
-                <p className="text-[11px] sm:text-xs font-semibold text-[var(--text-muted)] px-1">
+                <p className="text-[11px] sm:text-xs font-extrabold text-[var(--accent)] px-1 tracking-tight">
                   {activeQuestion.section}
                 </p>
               ) : null}
+              {(() => {
+                const pImgs =
+                  (activeQuestion.passageImages && activeQuestion.passageImages.length > 0
+                    ? activeQuestion.passageImages
+                    : activeQuestion.groupId
+                      ? groupPassageImagesMap.get(activeQuestion.groupId)
+                      : undefined) || [];
+                if (!activeQuestion.passage?.trim() && pImgs.length === 0) return null;
+                return (
+                  <div className="p-3.5 sm:p-4 rounded-[12px] bg-[var(--accent-soft)]/45 border border-[var(--accent)]/25 space-y-2 max-h-[42dvh] overflow-y-auto">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent)]">
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>Bài đọc / Ngữ liệu</span>
+                    </div>
+                    {activeQuestion.passage?.trim() ? (
+                      <p className="text-[13px] sm:text-[14px] text-[var(--text-primary)] leading-relaxed whitespace-pre-line">
+                        {activeQuestion.passage}
+                      </p>
+                    ) : null}
+                    {pImgs.length > 0 ? (
+                      <div
+                        className={`grid gap-2 ${
+                          pImgs.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                        }`}
+                      >
+                        {pImgs.map((src, imgIdx) => (
+                          <img
+                            key={`${activeQuestion.id}-spimg-${imgIdx}`}
+                            src={src}
+                            alt={`Hình bài đọc (${imgIdx + 1})`}
+                            referrerPolicy="no-referrer"
+                            className="max-h-56 w-auto max-w-full rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white p-1"
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })()}
               <QuestionCard
                 key={activeQuestion.id}
                 question={activeQuestion}

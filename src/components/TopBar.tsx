@@ -1,3 +1,4 @@
+import { Mail } from 'lucide-react';
 import type { AppView, UserRole } from '../types/exam';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -6,9 +7,11 @@ interface TopBarProps {
   isAdmin: boolean;
   userRole?: UserRole;
   unreadFeedbackCount: number;
+  unreadNotifCount?: number;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onNavigate: (view: AppView) => void;
+  onOpenInbox?: () => void;
   onAdminSignOut: () => void;
   onChangeStudentName: () => void;
 }
@@ -18,6 +21,7 @@ const ADMIN_NAV: Array<{ view: AppView; label: string }> = [
   { view: 'create', label: 'Tạo đề' },
   { view: 'admin_results', label: 'Bảng điểm' },
   { view: 'admin_feedback', label: 'Thư góp ý' },
+  { view: 'admin_notifications', label: 'Thông báo' },
   { view: 'admin_roles', label: 'Phân quyền' },
 ];
 
@@ -35,9 +39,11 @@ export function TopBar({
   isAdmin,
   userRole,
   unreadFeedbackCount,
+  unreadNotifCount = 0,
   theme,
   onToggleTheme,
   onNavigate,
+  onOpenInbox,
   onAdminSignOut,
   onChangeStudentName,
 }: TopBarProps) {
@@ -88,8 +94,28 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Celestial theme switch + primary action */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {/* Zone 3: Celestial theme switch + inbox + primary action */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {!isAdmin && !isCtv && onOpenInbox ? (
+            <button
+              type="button"
+              onClick={onOpenInbox}
+              aria-label={
+                unreadNotifCount > 0
+                  ? `Hộp thư thông báo (${unreadNotifCount} chưa đọc)`
+                  : 'Hộp thư thông báo'
+              }
+              title="Hộp thư thông báo"
+              className="relative p-2 text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[9px] sm:rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+            >
+              <Mail className="w-4 h-4" />
+              {unreadNotifCount > 0 ? (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums leading-none shadow-sm">
+                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />
           {isAdmin || isCtv ? (
             <button

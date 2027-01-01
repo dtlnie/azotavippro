@@ -1,12 +1,27 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, getFirestore, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'baolamhh66@gmail.com';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = (() => {
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      // Fallback if Firestore instance was already initialized
+    }
+  }
+  return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+})();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -70,7 +85,11 @@ export async function testConnection(): Promise<boolean> {
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        console.warn('Thiết bị đang ngoại tuyến (offline). Không thể kết nối Firestore.');
+      } else {
+        console.error('Please check your Firebase configuration.');
+      }
       return false;
     }
     // Server responded (e.g. permission-denied from default-deny rule), confirming live connectivity
@@ -86,7 +105,12 @@ export function getReadableFirestoreError(error: unknown): string {
   if (raw.toLowerCase().includes('permission') || raw.includes('PERMISSION_DENIED')) {
     return 'Bạn không có quyền thực hiện thao tác này.';
   }
-  if (raw.includes('client is offline') || raw.includes('network')) {
+  if (
+    raw.includes('client is offline') ||
+    raw.includes('network') ||
+    raw.toLowerCase().includes('unavailable') ||
+    raw.toLowerCase().includes('could not reach')
+  ) {
     return 'Không thể kết nối máy chủ. Hãy kiểm tra đường truyền mạng.';
   }
   return 'Có lỗi xảy ra khi đồng bộ dữ liệu. Vui lòng thử lại.';
