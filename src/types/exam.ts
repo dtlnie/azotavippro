@@ -207,6 +207,31 @@ export interface ParseResult {
   detectedFormatNotes: string[];
 }
 
+export interface DeviceRecord {
+  deviceId: string;
+  deviceName: string;
+  studentName: string;
+  studentClass: string;
+  nameLocked: boolean;
+  isBanned: boolean;
+  banReason: string;
+  updatedBy: string;
+  lastSeenAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface UserBanRule {
+  id: string;
+  targetName: string;
+  targetClass: string;
+  normalizedName: string;
+  normalizedClass: string;
+  reason: string;
+  createdBy: string;
+  createdAt: number;
+}
+
 export type AppView =
   | 'library'
   | 'create'
@@ -217,4 +242,5 @@ export type AppView =
   | 'admin_results'
   | 'admin_feedback'
   | 'admin_notifications'
+  | 'admin_devices'
   | 'admin_roles';

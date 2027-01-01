@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { ArrowRight, UserRound } from 'lucide-react';
+import { ArrowRight, Lock, UserRound } from 'lucide-react';
 import type { StudentIdentity } from '../types/exam';
 import { ThemeToggle } from './ThemeToggle';
 
 interface StudentEntryViewProps {
   initialStudent: StudentIdentity | null;
+  nameLocked?: boolean;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onEnterAsStudent: (student: StudentIdentity) => void;
@@ -13,6 +14,7 @@ interface StudentEntryViewProps {
 
 export function StudentEntryView({
   initialStudent,
+  nameLocked = false,
   theme,
   onToggleTheme,
   onEnterAsStudent,
@@ -24,6 +26,10 @@ export function StudentEntryView({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (nameLocked) {
+      if (onCancel) onCancel();
+      return;
+    }
     const cleanName = name.trim();
     if (cleanName.length < 2) {
       setError('Vui lòng nhập họ và tên (ít nhất 2 ký tự).');
@@ -56,6 +62,13 @@ export function StudentEntryView({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          {nameLocked ? (
+            <div className="p-3 rounded-[10px] bg-[var(--amber-soft)] border border-[var(--amber)]/40 text-xs text-[var(--amber)] flex items-start gap-2">
+              <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>Quản trị viên đã khóa cứng tên người dùng của bạn nên không thể tự thay đổi.</span>
+            </div>
+          ) : null}
+
           <div>
             <label
               htmlFor="student-name-input"
@@ -68,7 +81,8 @@ export function StudentEntryView({
               <input
                 id="student-name-input"
                 type="text"
-                autoFocus
+                autoFocus={!nameLocked}
+                disabled={nameLocked}
                 maxLength={80}
                 value={name}
                 onChange={(e) => {
@@ -76,7 +90,7 @@ export function StudentEntryView({
                   if (error) setError('');
                 }}
                 placeholder="Ví dụ: Đỗ Tùng Lâm"
-                className="jf-input w-full h-11 pl-10 pr-4 text-sm"
+                className="jf-input w-full h-11 pl-10 pr-4 text-sm disabled:opacity-65 disabled:cursor-not-allowed"
               />
             </div>
           </div>
@@ -91,11 +105,12 @@ export function StudentEntryView({
             <input
               id="student-class-input"
               type="text"
+              disabled={nameLocked}
               maxLength={40}
               value={className}
               onChange={(e) => setClassName(e.target.value)}
               placeholder="Ví dụ: 11C4"
-              className="jf-input mt-1.5 w-full h-11 px-4 text-sm"
+              className="jf-input mt-1.5 w-full h-11 px-4 text-sm disabled:opacity-65 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -103,7 +118,8 @@ export function StudentEntryView({
 
           <button
             type="submit"
-            className="w-full h-11 inline-flex items-center justify-center gap-2 text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[12px] hover:bg-[var(--accent-hover)] active:scale-[0.985] transition-[background-color,transform]"
+            disabled={nameLocked}
+            className="w-full h-11 inline-flex items-center justify-center gap-2 text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[12px] hover:bg-[var(--accent-hover)] disabled:opacity-55 disabled:cursor-not-allowed active:scale-[0.985] transition-[background-color,transform]"
           >
             {initialStudent ? 'Lưu thông tin' : 'Vào chọn đề'}
             <ArrowRight className="w-4 h-4" />

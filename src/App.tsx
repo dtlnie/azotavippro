@@ -8,11 +8,13 @@ import {
   type User,
 } from 'firebase/auth';
 import { ShieldAlert } from 'lucide-react';
+import { AdminDevicesView } from './components/AdminDevicesView';
 import { AdminFeedbackView } from './components/AdminFeedbackView';
 import { AdminLoginView } from './components/AdminLoginView';
 import { AdminNotificationsView } from './components/AdminNotificationsView';
 import { AdminResultsView } from './components/AdminResultsView';
 import { AdminRolesView } from './components/AdminRolesView';
+import { BlockedAccessView } from './components/BlockedAccessView';
 import { CreatorView } from './components/CreatorView';
 import { ExamRunner } from './components/ExamRunner';
 import { HistoryView } from './components/HistoryView';
@@ -37,6 +39,7 @@ import type {
   AppView,
   CollaboratorRecord,
   CtvPermissions,
+  DeviceRecord,
   Exam,
   ExamAttempt,
   ExamDraft,
@@ -49,16 +52,21 @@ import type {
   QuestionAnswerValue,
   RemoteAttempt,
   StudentIdentity,
+  UserBanRule,
   UserRole,
   WelcomeSetting,
 } from './types/exam';
 import { gradeExamAttempt, shuffleArray, shuffleQuestionGroups } from './utils/examParser';
 import {
   addAdminRecord,
+  addBanRuleByAdmin,
   addCollaboratorRecord,
+  checkUserBanRule,
   checkUserRoleAndPermissions,
   createNotification,
   deleteAttemptFromFirestore,
+  deleteBanRuleByAdmin,
+  deleteDeviceByAdmin,
   deleteExamFromFirestore,
   deleteFeedbackFromFirestore,
   deleteNotification,
@@ -68,22 +76,29 @@ import {
   fetchAllFeedbacksForAdmin,
   fetchExamsForCtv,
   fetchNotifications,
+  fetchOwnDeviceRecord,
   fetchPublishedExams,
   fetchWelcomeSetting,
   listAdmins,
+  listBanRulesForAdmin,
   listCollaborators,
+  listDevicesForAdmin,
   removeAdminRecord,
   removeCollaboratorRecord,
   saveWelcomeSetting,
   submitAttemptToFirestore,
   submitFeedbackLetter,
+  syncOwnDeviceRecord,
   toggleExamPublishStatus,
   updateCollaboratorRecord,
+  updateDeviceByAdmin,
   updateExamQuestionsByCtv,
   updateFeedbackByAdmin,
   upsertExamToFirestore,
 } from './utils/firestoreService';
 import {
+  detectFriendlyDeviceName,
+  getOrCreateDeviceId,
   loadDraft,
   loadMyAttempts,
   loadReadNotificationIds,
@@ -160,6 +175,11 @@ export default function App() {
   const [student, setStudent] = useState<StudentIdentity | null>(() => loadStudentIdentity());
   const [editingStudentName, setEditingStudentName] = useState(false);
 
+  // Device tracking, name lock & ban status
+  const [deviceId] = useState<string>(() => getOrCreateDeviceId());
+  const [ownDeviceRecord, setOwnDeviceRecord] = useState<DeviceRecord | null>(null);
+  const [activeBanRule, setActiveBanRule] = useState<UserBanRule | null>(null);
+
   // Shared Firestore state
   const [exams, setExams] = useState<Exam[]>([]);
   const [examsLoading, setExamsLoading] = useState(true);
@@ -171,6 +191,9 @@ export default function App() {
   const [adminAttemptsLoading, setAdminAttemptsLoading] = useState(false);
   const [adminFeedbacks, setAdminFeedbacks] = useState<FeedbackLetter[]>([]);
   const [adminFeedbacksLoading, setAdminFeedbacksLoading] = useState(false);
+  const [adminDevices, setAdminDevices] = useState<DeviceRecord[]>([]);
+  const [adminBans, setAdminBans] = useState<UserBanRule[]>([]);
+  const [adminDevicesLoading, setAdminDevicesLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
   const [collaborators, setCollaborators] = useState<CollaboratorRecord[]>([]);
 
@@ -368,6 +391,81 @@ export default function App() {
     void loadNotificationsAndWelcome();
   }, [authReady, loadNotificationsAndWelcome]);
 
+  const loadAdminDevicesAndBans = useCallback(async () => {
+    if (!isAdmin) return;
+    setAdminDevicesLoading(true);
+    try {
+      const [devs, bans] = await Promise.all([
+        listDevicesForAdmin(),
+        listBanRulesForAdmin(),
+      ]);
+      setAdminDevices(devs);
+      setAdminBans(bans);
+    } catch (err) {
+      setSyncError(getReadableFirestoreError(err));
+    } finally {
+      setAdminDevicesLoading(false);
+    }
+  }, [isAdmin]);
+
+  // Verify this browser's device record (name lock, admin rename, ban status)
+  useEffect(() => {
+    if (!authReady || isStaff) return;
+    let cancelled = false;
+    void (async () => {
+      const dev = await fetchOwnDeviceRecord(deviceId);
+      if (cancelled) return;
+      if (dev) {
+        setOwnDeviceRecord(dev);
+        if (dev.isBanned) return;
+        if (dev.nameLocked && dev.studentName.trim()) {
+          const lockedIdentity: StudentIdentity = {
+            name: dev.studentName.trim(),
+            className: dev.studentClass.trim(),
+          };
+          setStudent(lockedIdentity);
+          saveStudentIdentity(lockedIdentity);
+          setEditingStudentName(false);
+          const banRule = await checkUserBanRule(lockedIdentity.name, lockedIdentity.className);
+          if (!cancelled) setActiveBanRule(banRule);
+          return;
+        }
+        // Admin renamed user without hard-locking: apply admin's updated name
+        if (
+          dev.updatedBy &&
+          dev.studentName.trim() &&
+          (dev.studentName.trim() !== student?.name || dev.studentClass.trim() !== student?.className)
+        ) {
+          const syncedIdentity: StudentIdentity = {
+            name: dev.studentName.trim(),
+            className: dev.studentClass.trim(),
+          };
+          setStudent(syncedIdentity);
+          saveStudentIdentity(syncedIdentity);
+        }
+      }
+
+      if (student?.name) {
+        const banRule = await checkUserBanRule(student.name, student.className);
+        if (!cancelled) setActiveBanRule(banRule);
+        if (!banRule && !dev) {
+          const created = await syncOwnDeviceRecord({
+            deviceId,
+            deviceName: detectFriendlyDeviceName(),
+            studentName: student.name,
+            studentClass: student.className,
+          });
+          if (!cancelled && created) setOwnDeviceRecord(created);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Only check on startup / role change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, isStaff, deviceId]);
+
   // Preload unread feedback count once when admin logs in
   useEffect(() => {
     if (isAdmin) {
@@ -375,6 +473,8 @@ export default function App() {
     } else {
       setAdminAttempts([]);
       setAdminFeedbacks([]);
+      setAdminDevices([]);
+      setAdminBans([]);
       setAdminUsers([]);
       setCollaborators([]);
     }
@@ -418,6 +518,7 @@ export default function App() {
       'admin_results',
       'admin_feedback',
       'admin_notifications',
+      'admin_devices',
       'admin_roles',
     ];
     if (!isAdmin && strictAdminViews.includes(view)) {
@@ -486,13 +587,37 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [navigateToPath]);
 
-  const handleEnterAsStudent = useCallback((identity: StudentIdentity) => {
-    setStudent(identity);
-    saveStudentIdentity(identity);
-    setEditingStudentName(false);
-    setView('library');
-    window.scrollTo({ top: 0, behavior: 'instant' });
-  }, []);
+  const handleEnterAsStudent = useCallback(
+    async (identity: StudentIdentity) => {
+      if (ownDeviceRecord?.nameLocked) {
+        setEditingStudentName(false);
+        return;
+      }
+      const banRule = await checkUserBanRule(identity.name, identity.className);
+      if (banRule) {
+        setActiveBanRule(banRule);
+        setStudent(identity);
+        saveStudentIdentity(identity);
+        setEditingStudentName(false);
+        return;
+      }
+      setActiveBanRule(null);
+      setStudent(identity);
+      saveStudentIdentity(identity);
+      setEditingStudentName(false);
+      setView('library');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      void syncOwnDeviceRecord({
+        deviceId,
+        deviceName: detectFriendlyDeviceName(),
+        studentName: identity.name,
+        studentClass: identity.className,
+      }).then((rec) => {
+        if (rec) setOwnDeviceRecord(rec);
+      });
+    },
+    [deviceId, ownDeviceRecord?.nameLocked]
+  );
 
   const handleNavigate = useCallback(
     (nextView: AppView) => {
@@ -513,6 +638,10 @@ export default function App() {
         void loadNotificationsAndWelcome();
         void loadAdminAttempts();
       }
+      if (nextView === 'admin_devices') {
+        if (!isAdmin) return;
+        void loadAdminDevicesAndBans();
+      }
       if (nextView === 'admin_roles') {
         if (!isAdmin) return;
         void loadAdminUsers();
@@ -524,6 +653,7 @@ export default function App() {
     [
       isAdmin,
       loadAdminAttempts,
+      loadAdminDevicesAndBans,
       loadAdminFeedbacks,
       loadAdminUsers,
       loadCollaborators,
@@ -913,6 +1043,64 @@ export default function App() {
     setWelcomePreview(null);
   }, [isAdmin]);
 
+  const handleUpdateDevice = useCallback(
+    async (params: {
+      deviceId: string;
+      studentName: string;
+      studentClass: string;
+      nameLocked: boolean;
+      isBanned: boolean;
+      banReason: string;
+    }) => {
+      if (!isAdmin || !authUser) return;
+      await updateDeviceByAdmin({ ...params, updatedBy: authUser.uid });
+      setAdminDevices((prev) =>
+        prev.map((d) =>
+          d.deviceId === params.deviceId
+            ? {
+                ...d,
+                studentName: params.studentName,
+                studentClass: params.studentClass,
+                nameLocked: params.nameLocked,
+                isBanned: params.isBanned,
+                banReason: params.banReason,
+                updatedBy: authUser.uid,
+                updatedAt: Date.now(),
+              }
+            : d
+        )
+      );
+    },
+    [authUser, isAdmin]
+  );
+
+  const handleDeleteDevice = useCallback(
+    async (targetDeviceId: string) => {
+      if (!isAdmin) return;
+      await deleteDeviceByAdmin(targetDeviceId);
+      setAdminDevices((prev) => prev.filter((d) => d.deviceId !== targetDeviceId));
+    },
+    [isAdmin]
+  );
+
+  const handleAddBanRule = useCallback(
+    async (params: { targetName: string; targetClass: string; reason: string }) => {
+      if (!isAdmin || !authUser) return;
+      const created = await addBanRuleByAdmin({ ...params, createdBy: authUser.uid });
+      setAdminBans((prev) => [created, ...prev.filter((b) => b.id !== created.id)]);
+    },
+    [authUser, isAdmin]
+  );
+
+  const handleDeleteBanRule = useCallback(
+    async (banId: string) => {
+      if (!isAdmin) return;
+      await deleteBanRuleByAdmin(banId);
+      setAdminBans((prev) => prev.filter((b) => b.id !== banId));
+    },
+    [isAdmin]
+  );
+
   const handleMarkNotifRead = useCallback((id: string) => {
     setReadNotifIds((prev) => {
       if (prev.includes(id)) return prev;
@@ -1084,14 +1272,36 @@ export default function App() {
     );
   }
 
-  // Non-staff visitors on / must enter their name first (or change name)
-  if (!isStaff && (!student || editingStudentName)) {
+  // Non-staff device/user ban gate (keep /admin accessible so Admin can always sign in)
+  if (!isStaff && !isAdminRoute && (ownDeviceRecord?.isBanned || activeBanRule)) {
+    const isDeviceBan = Boolean(ownDeviceRecord?.isBanned);
+    return (
+      <BlockedAccessView
+        deviceId={deviceId}
+        banType={isDeviceBan ? 'device' : 'user'}
+        reason={isDeviceBan ? ownDeviceRecord?.banReason || '' : activeBanRule?.reason || ''}
+        studentLabel={
+          student
+            ? `${student.name}${student.className ? ` · ${student.className}` : ''}`
+            : activeBanRule?.targetName
+        }
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onGoToAdminLogin={() => navigateToPath('/admin')}
+      />
+    );
+  }
+
+  // Non-staff visitors on / must enter their name first (or change name if not locked)
+  const isNameLocked = !isStaff && Boolean(ownDeviceRecord?.nameLocked);
+  if (!isStaff && (!student || (editingStudentName && !isNameLocked))) {
     return (
       <StudentEntryView
         initialStudent={student}
+        nameLocked={isNameLocked}
         theme={theme}
         onToggleTheme={handleToggleTheme}
-        onEnterAsStudent={handleEnterAsStudent}
+        onEnterAsStudent={(identity) => void handleEnterAsStudent(identity)}
         onCancel={student ? () => setEditingStudentName(false) : undefined}
       />
     );
@@ -1109,12 +1319,15 @@ export default function App() {
         userRole={userRole}
         unreadFeedbackCount={unreadFeedbackCount}
         unreadNotifCount={unreadNotifCount}
+        nameLocked={isNameLocked}
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onNavigate={handleNavigate}
         onOpenInbox={() => setInboxOpen(true)}
         onAdminSignOut={() => void handleAdminSignOut()}
-        onChangeStudentName={() => setEditingStudentName(true)}
+        onChangeStudentName={() => {
+          if (!isNameLocked) setEditingStudentName(true);
+        }}
       />
 
       {syncError ? (
@@ -1142,6 +1355,7 @@ export default function App() {
             userRole={userRole}
             ctvPermissions={isCtv ? ctvPermissions : null}
             student={student}
+            nameLocked={isNameLocked}
             loading={examsLoading}
             seeding={seedingSamples}
             onRefresh={() => void loadExamsForCurrentRole(true)}
@@ -1205,6 +1419,8 @@ export default function App() {
             loading={adminAttemptsLoading}
             onRefresh={() => void loadAdminAttempts()}
             onDeleteAttempt={(id) => void handleDeleteRemoteAttempt(id)}
+            onQuickBanStudent={handleAddBanRule}
+            onOpenManageDevices={() => handleNavigate('admin_devices')}
           />
         ) : null}
 
@@ -1233,6 +1449,19 @@ export default function App() {
             onSaveWelcome={handleSaveWelcome}
             onDeleteWelcome={handleDeleteWelcome}
             onPreviewWelcome={(title, body) => setWelcomePreview({ title, body })}
+          />
+        ) : null}
+
+        {view === 'admin_devices' && isAdmin ? (
+          <AdminDevicesView
+            devices={adminDevices}
+            bans={adminBans}
+            loading={adminDevicesLoading}
+            onRefresh={() => void loadAdminDevicesAndBans()}
+            onUpdateDevice={handleUpdateDevice}
+            onDeleteDevice={handleDeleteDevice}
+            onAddBanRule={handleAddBanRule}
+            onDeleteBanRule={handleDeleteBanRule}
           />
         ) : null}
 

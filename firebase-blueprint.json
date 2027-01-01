@@ -420,6 +420,124 @@
         }
       },
       "required": ["enabled", "title", "body", "version", "updatedBy", "updatedAt"]
+    },
+    "DeviceRecord": {
+      "title": "DeviceRecord",
+      "description": "Tracked browser device record with admin-managed display name, name-lock flag, and device ban status.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "studentName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "studentClass": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "nameLocked": {
+          "type": "boolean"
+        },
+        "isBanned": {
+          "type": "boolean"
+        },
+        "banReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "deviceId",
+        "deviceName",
+        "studentName",
+        "studentClass",
+        "nameLocked",
+        "isBanned",
+        "banReason",
+        "updatedBy",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserBanRule": {
+      "title": "UserBanRule",
+      "description": "Name and optional class ban rule keyed by deterministic hash ID to block banned users across devices without exposing a public ban list.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "targetClass": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "normalizedName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "normalizedClass": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "targetName",
+        "targetClass",
+        "normalizedName",
+        "normalizedClass",
+        "reason",
+        "createdBy",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -449,7 +567,15 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/WelcomeSetting" },
-      "description": "Public welcome message settings (doc ID: welcome). Only admins may create or update."
+      "description": "Public welcome message settings (doc ID: welcome). Only admins may create, update, or delete."
+    },
+    "/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceRecord" },
+      "description": "Browser device registry. Students may read/register/update only their own unbanned device fields; only admins may list, rename locked users, lock names, ban/unban, or delete."
+    },
+    "/bans/{banId}": {
+      "schema": { "$ref": "#/entities/UserBanRule" },
+      "description": "Name/class ban rules keyed by deterministic hash ID. Students may only get an exact hash doc to check their own status; only admins may list, create, or delete."
     }
   }
 }

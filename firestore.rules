@@ -228,6 +228,49 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidDevice(data, deviceId) {
+      return data.keys().hasAll([
+          'deviceId', 'deviceName', 'studentName', 'studentClass',
+          'nameLocked', 'isBanned', 'banReason', 'updatedBy',
+          'lastSeenAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'deviceId', 'deviceName', 'studentName', 'studentClass',
+          'nameLocked', 'isBanned', 'banReason', 'updatedBy',
+          'lastSeenAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.deviceId is string && data.deviceId == deviceId && isValidId(data.deviceId) &&
+        data.deviceName is string && data.deviceName.size() <= 120 &&
+        data.studentName is string && data.studentName.size() <= 80 &&
+        data.studentClass is string && data.studentClass.size() <= 40 &&
+        data.nameLocked is bool &&
+        data.isBanned is bool &&
+        data.banReason is string && data.banReason.size() <= 300 &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.lastSeenAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBanRule(data, banId) {
+      return data.keys().hasAll([
+          'id', 'targetName', 'targetClass', 'normalizedName',
+          'normalizedClass', 'reason', 'createdBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'targetName', 'targetClass', 'normalizedName',
+          'normalizedClass', 'reason', 'createdBy', 'createdAt'
+        ]) &&
+        data.id is string && data.id == banId && isValidId(data.id) &&
+        data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 80 &&
+        data.targetClass is string && data.targetClass.size() <= 40 &&
+        data.normalizedName is string && data.normalizedName.size() >= 1 && data.normalizedName.size() <= 80 &&
+        data.normalizedClass is string && data.normalizedClass.size() <= 40 &&
+        data.reason is string && data.reason.size() <= 300 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
     // 1. Admins collection (only admins may inspect or mutate)
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminUid));
@@ -371,6 +414,68 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
       allow delete: if settingId == 'welcome' && isAdmin();
+    }
+
+    // 8. Browser device registry (name lock, admin rename, device ban)
+    match /devices/{deviceId} {
+      allow get: if isValidId(deviceId);
+      allow list: if isAdmin();
+      allow create: if isValidId(deviceId) &&
+        isValidDevice(incoming(), deviceId) &&
+        incoming().nameLocked == false &&
+        incoming().isBanned == false &&
+        incoming().banReason == '' &&
+        incoming().updatedBy == '' &&
+        incoming().lastSeenAt == request.time &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(deviceId) &&
+        isValidDevice(incoming(), deviceId) &&
+        incoming().deviceId == existing().deviceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentName', 'studentClass', 'nameLocked', 'isBanned',
+              'banReason', 'updatedBy', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().isBanned == false &&
+            incoming().nameLocked == existing().nameLocked &&
+            incoming().isBanned == existing().isBanned &&
+            incoming().banReason == existing().banReason &&
+            incoming().updatedBy == existing().updatedBy &&
+            incoming().lastSeenAt == request.time &&
+            (
+              existing().nameLocked == false ||
+              (
+                incoming().studentName == existing().studentName &&
+                incoming().studentClass == existing().studentClass
+              )
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'deviceName', 'studentName', 'studentClass', 'lastSeenAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(deviceId) && isAdmin();
+    }
+
+    // 9. Name/class ban rules (deterministic hash ID prevents public list enumeration)
+    match /bans/{banId} {
+      allow get: if isValidId(banId);
+      allow list: if isAdmin();
+      allow create: if isValidId(banId) &&
+        isValidBanRule(incoming(), banId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(banId) && isAdmin();
     }
   }
 }

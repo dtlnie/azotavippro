@@ -25,6 +25,7 @@ import type {
   AppNotification,
   CollaboratorRecord,
   CtvPermissions,
+  DeviceRecord,
   Exam,
   ExamAttempt,
   ExamQuestion,
@@ -33,6 +34,7 @@ import type {
   FeedbackStatus,
   NotificationTargetType,
   RemoteAttempt,
+  UserBanRule,
   UserRole,
   WelcomeSetting,
 } from '../types/exam';
@@ -1003,6 +1005,292 @@ export async function deleteWelcomeSetting(): Promise<void> {
   const path = 'settings/welcome';
   try {
     await deleteDoc(doc(db, 'settings', 'welcome'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==========================================
+// Device Registry, Name Lock & User/Device Bans
+// ==========================================
+
+function normalizeIdentityText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function fnv1aHex(input: string, seed: number): string {
+  let h = seed >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * Computes a deterministic, safe ASCII Firestore doc ID for a name (+ optional class) ban.
+ */
+export function computeBanRuleId(targetName: string, targetClass = ''): string {
+  const normName = normalizeIdentityText(targetName);
+  const normClass = normalizeIdentityText(targetClass);
+  const key = `${normName}::${normClass}`;
+  return `ban_${fnv1aHex(key, 0x811c9dc5)}_${fnv1aHex(`v2|${key}`, 0x9e3779b9)}`;
+}
+
+function mapDeviceDoc(id: string, data: Record<string, unknown>): DeviceRecord {
+  return {
+    deviceId: String(data.deviceId || id),
+    deviceName: String(data.deviceName || 'Thiết bị'),
+    studentName: String(data.studentName || ''),
+    studentClass: String(data.studentClass || ''),
+    nameLocked: data.nameLocked === true,
+    isBanned: data.isBanned === true,
+    banReason: String(data.banReason || ''),
+    updatedBy: String(data.updatedBy || ''),
+    lastSeenAt: toMillis(data.lastSeenAt),
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+  };
+}
+
+function mapBanDoc(id: string, data: Record<string, unknown>): UserBanRule {
+  return {
+    id: String(data.id || id),
+    targetName: String(data.targetName || ''),
+    targetClass: String(data.targetClass || ''),
+    normalizedName: String(data.normalizedName || ''),
+    normalizedClass: String(data.normalizedClass || ''),
+    reason: String(data.reason || ''),
+    createdBy: String(data.createdBy || ''),
+    createdAt: toMillis(data.createdAt),
+  };
+}
+
+/**
+ * Fetches this browser's device record (if registered) to enforce name locks & bans.
+ */
+export async function fetchOwnDeviceRecord(deviceId: string): Promise<DeviceRecord | null> {
+  if (!ID_REGEX.test(deviceId)) return null;
+  try {
+    const snap = await getDoc(doc(db, 'devices', deviceId));
+    if (!snap.exists()) return null;
+    return mapDeviceDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Registers or updates this browser's own device entry without overwriting admin-controlled flags.
+ */
+export async function syncOwnDeviceRecord(params: {
+  deviceId: string;
+  deviceName: string;
+  studentName: string;
+  studentClass: string;
+}): Promise<DeviceRecord | null> {
+  if (!ID_REGEX.test(params.deviceId)) return null;
+  const cleanDeviceName = clampStr(params.deviceName || 'Thiết bị', 120);
+  const cleanName = clampStr(params.studentName || '', 80);
+  const cleanClass = clampStr(params.studentClass || '', 40);
+
+  try {
+    const ref = doc(db, 'devices', params.deviceId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        deviceId: params.deviceId,
+        deviceName: cleanDeviceName,
+        studentName: cleanName,
+        studentClass: cleanClass,
+        nameLocked: false,
+        isBanned: false,
+        banReason: '',
+        updatedBy: '',
+        lastSeenAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      const now = Date.now();
+      return {
+        deviceId: params.deviceId,
+        deviceName: cleanDeviceName,
+        studentName: cleanName,
+        studentClass: cleanClass,
+        nameLocked: false,
+        isBanned: false,
+        banReason: '',
+        updatedBy: '',
+        lastSeenAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    const current = mapDeviceDoc(snap.id, snap.data() as Record<string, unknown>);
+    if (current.isBanned) {
+      return current;
+    }
+
+    const nextName = current.nameLocked ? current.studentName : cleanName;
+    const nextClass = current.nameLocked ? current.studentClass : cleanClass;
+
+    await updateDoc(ref, {
+      deviceName: cleanDeviceName,
+      studentName: nextName,
+      studentClass: nextClass,
+      lastSeenAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      ...current,
+      deviceName: cleanDeviceName,
+      studentName: nextName,
+      studentClass: nextClass,
+      lastSeenAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether a student name (+ optional class) matches an active ban rule.
+ * Uses exact deterministic hash getDoc reads to avoid exposing a public ban list.
+ */
+export async function checkUserBanRule(
+  studentName: string,
+  studentClass: string
+): Promise<UserBanRule | null> {
+  const normName = normalizeIdentityText(studentName);
+  if (!normName) return null;
+  const normClass = normalizeIdentityText(studentClass);
+
+  const idsToCheck = [computeBanRuleId(normName, '')];
+  if (normClass) {
+    idsToCheck.push(computeBanRuleId(normName, normClass));
+  }
+
+  for (const banId of idsToCheck) {
+    try {
+      const snap = await getDoc(doc(db, 'bans', banId));
+      if (snap.exists()) {
+        return mapBanDoc(snap.id, snap.data() as Record<string, unknown>);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }
+  return null;
+}
+
+export async function listDevicesForAdmin(): Promise<DeviceRecord[]> {
+  const path = 'devices';
+  try {
+    const q = query(collection(db, path), orderBy('lastSeenAt', 'desc'), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapDeviceDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updateDeviceByAdmin(params: {
+  deviceId: string;
+  studentName: string;
+  studentClass: string;
+  nameLocked: boolean;
+  isBanned: boolean;
+  banReason: string;
+  updatedBy: string;
+}): Promise<void> {
+  if (!ID_REGEX.test(params.deviceId)) {
+    throw new Error('Mã thiết bị không hợp lệ.');
+  }
+  const path = `devices/${params.deviceId}`;
+  try {
+    await updateDoc(doc(db, 'devices', params.deviceId), {
+      studentName: clampStr(params.studentName, 80),
+      studentClass: clampStr(params.studentClass, 40),
+      nameLocked: Boolean(params.nameLocked),
+      isBanned: Boolean(params.isBanned),
+      banReason: clampStr(params.banReason, 300),
+      updatedBy: clampStr(params.updatedBy, 128),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDeviceByAdmin(deviceId: string): Promise<void> {
+  const path = `devices/${deviceId}`;
+  try {
+    await deleteDoc(doc(db, 'devices', deviceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function listBanRulesForAdmin(): Promise<UserBanRule[]> {
+  const path = 'bans';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapBanDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function addBanRuleByAdmin(params: {
+  targetName: string;
+  targetClass: string;
+  reason: string;
+  createdBy: string;
+}): Promise<UserBanRule> {
+  const cleanName = clampStr(params.targetName, 80);
+  const cleanClass = clampStr(params.targetClass, 40);
+  const cleanReason = clampStr(params.reason, 300);
+  if (!cleanName) {
+    throw new Error('Vui lòng nhập tên người dùng cần chặn.');
+  }
+  const normalizedName = normalizeIdentityText(cleanName);
+  const normalizedClass = normalizeIdentityText(cleanClass);
+  const banId = computeBanRuleId(normalizedName, normalizedClass);
+  const path = `bans/${banId}`;
+  try {
+    await setDoc(doc(db, 'bans', banId), {
+      id: banId,
+      targetName: cleanName,
+      targetClass: cleanClass,
+      normalizedName,
+      normalizedClass,
+      reason: cleanReason,
+      createdBy: clampStr(params.createdBy, 128),
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id: banId,
+      targetName: cleanName,
+      targetClass: cleanClass,
+      normalizedName,
+      normalizedClass,
+      reason: cleanReason,
+      createdBy: params.createdBy,
+      createdAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteBanRuleByAdmin(banId: string): Promise<void> {
+  const path = `bans/${banId}`;
+  try {
+    await deleteDoc(doc(db, 'bans', banId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

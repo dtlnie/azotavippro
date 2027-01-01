@@ -9,6 +9,7 @@ const KEYS = {
   THEME: 'azotavippro_theme_v1',
   READ_NOTIFS: 'testlqd_read_notifs_v1',
   SEEN_WELCOME: 'testlqd_seen_welcome_v1',
+  DEVICE_ID: 'testlqd_device_id_v1',
 } as const;
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -130,4 +131,50 @@ export function saveSeenWelcomeVersion(version: number): void {
   } catch {
     // ignore
   }
+}
+
+const DEVICE_ID_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
+
+export function getOrCreateDeviceId(): string {
+  try {
+    const existing = window.localStorage.getItem(KEYS.DEVICE_ID);
+    if (existing && DEVICE_ID_REGEX.test(existing)) {
+      return existing;
+    }
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 8)}`;
+    const next = `dev_${randomPart}`.slice(0, 64);
+    window.localStorage.setItem(KEYS.DEVICE_ID, next);
+    return next;
+  } catch {
+    return `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export function detectFriendlyDeviceName(): string {
+  if (typeof navigator === 'undefined') return 'Thiết bị không xác định';
+  const ua = navigator.userAgent || '';
+
+  let browser = 'Trình duyệt';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+  else if (/CocCoc/i.test(ua)) browser = 'Cốc Cốc';
+  else if (/SamsungBrowser/i.test(ua)) browser = 'Samsung Internet';
+  else if (/Zalo/i.test(ua)) browser = 'Zalo';
+  else if (/FBAN|FBAV/i.test(ua)) browser = 'Facebook';
+  else if (/Chrome\/|CriOS\//i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\/|FxiOS\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua)) browser = 'Safari';
+
+  let os = 'Không rõ HĐH';
+  if (/iPhone/i.test(ua)) os = 'iPhone';
+  else if (/iPad/i.test(ua)) os = 'iPad';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Macintosh|Mac OS X/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  return `${browser} · ${os}`.slice(0, 120);
 }

@@ -35,6 +35,7 @@ interface LibraryViewProps {
   userRole?: UserRole;
   ctvPermissions?: CtvPermissions | null;
   student: StudentIdentity | null;
+  nameLocked?: boolean;
   loading: boolean;
   seeding: boolean;
   onRefresh: () => void;
@@ -59,6 +60,7 @@ export function LibraryView({
   userRole,
   ctvPermissions,
   student,
+  nameLocked = false,
   loading,
   seeding,
   onRefresh,
@@ -215,11 +217,13 @@ export function LibraryView({
           ) : isCtv ? null : (
             <button
               type="button"
+              disabled={nameLocked}
               onClick={onChangeStudentName}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0"
+              title={nameLocked ? 'Quản trị viên đã khóa cứng tên người dùng của bạn' : 'Đổi tên thí sinh'}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-subtle)] disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
             >
-              <UserRound className="w-4 h-4" />
-              Đổi tên
+              {nameLocked ? <Lock className="w-4 h-4" /> : <UserRound className="w-4 h-4" />}
+              {nameLocked ? 'Đã khóa tên' : 'Đổi tên'}
             </button>
           )}
         </div>
