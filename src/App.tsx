@@ -62,6 +62,7 @@ import {
   deleteExamFromFirestore,
   deleteFeedbackFromFirestore,
   deleteNotification,
+  deleteWelcomeSetting,
   fetchAllAttemptsForAdmin,
   fetchAllExamsForAdmin,
   fetchAllFeedbacksForAdmin,
@@ -904,6 +905,14 @@ export default function App() {
     [authUser, isAdmin]
   );
 
+  const handleDeleteWelcome = useCallback(async () => {
+    if (!isAdmin) return;
+    await deleteWelcomeSetting();
+    setWelcomeSetting(null);
+    setWelcomeOpen(false);
+    setWelcomePreview(null);
+  }, [isAdmin]);
+
   const handleMarkNotifRead = useCallback((id: string) => {
     setReadNotifIds((prev) => {
       if (prev.includes(id)) return prev;
@@ -1222,6 +1231,7 @@ export default function App() {
             onSendNotification={handleSendNotification}
             onDeleteNotification={handleDeleteNotification}
             onSaveWelcome={handleSaveWelcome}
+            onDeleteWelcome={handleDeleteWelcome}
             onPreviewWelcome={(title, body) => setWelcomePreview({ title, body })}
           />
         ) : null}

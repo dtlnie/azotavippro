@@ -998,3 +998,12 @@ export async function saveWelcomeSetting(params: {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function deleteWelcomeSetting(): Promise<void> {
+  const path = 'settings/welcome';
+  try {
+    await deleteDoc(doc(db, 'settings', 'welcome'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

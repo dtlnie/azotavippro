@@ -41,8 +41,13 @@ interface AdminNotificationsViewProps {
     body: string;
     version: number;
   }) => Promise<void>;
+  onDeleteWelcome: () => Promise<void>;
   onPreviewWelcome: (title: string, body: string) => void;
 }
+
+const DEFAULT_TET_TITLE = 'Chúc Mừng Năm Mới trên TestLQD!';
+const DEFAULT_TET_BODY =
+  'Chúc bạn và gia đình một năm mới An Khang Thịnh Vượng, Vạn Sự Như Ý!\nChúc các bạn học thật giỏi, làm bài thật tốt và đạt điểm thật cao trong năm mới nhé.';
 
 export function AdminNotificationsView({
   notifications,
@@ -53,19 +58,17 @@ export function AdminNotificationsView({
   onSendNotification,
   onDeleteNotification,
   onSaveWelcome,
+  onDeleteWelcome,
   onPreviewWelcome,
 }: AdminNotificationsViewProps) {
   // Welcome popup settings form
   const [welcomeEnabled, setWelcomeEnabled] = useState(welcomeSetting?.enabled ?? false);
-  const [welcomeTitle, setWelcomeTitle] = useState(
-    welcomeSetting?.title || 'Chào mừng bạn đến với TestLQD!'
-  );
-  const [welcomeBody, setWelcomeBody] = useState(
-    welcomeSetting?.body ||
-      'Chúc bạn ôn tập và làm bài thật tốt.\nHãy kiểm tra hộp thư thông báo thường xuyên để nhận lịch thi mới nhất.'
-  );
+  const [welcomeTitle, setWelcomeTitle] = useState(welcomeSetting?.title || DEFAULT_TET_TITLE);
+  const [welcomeBody, setWelcomeBody] = useState(welcomeSetting?.body || DEFAULT_TET_BODY);
   const [bumpVersion, setBumpVersion] = useState(false);
   const [savingWelcome, setSavingWelcome] = useState(false);
+  const [deletingWelcome, setDeletingWelcome] = useState(false);
+  const [confirmDeleteWelcomeOpen, setConfirmDeleteWelcomeOpen] = useState(false);
   const [welcomeFeedback, setWelcomeFeedback] = useState<{
     type: 'ok' | 'err';
     text: string;
@@ -133,6 +136,30 @@ export function AdminNotificationsView({
       });
     } finally {
       setSavingWelcome(false);
+    }
+  };
+
+  const handleConfirmDeleteWelcome = async () => {
+    setConfirmDeleteWelcomeOpen(false);
+    setWelcomeFeedback(null);
+    setDeletingWelcome(true);
+    try {
+      await onDeleteWelcome();
+      setWelcomeEnabled(false);
+      setWelcomeTitle(DEFAULT_TET_TITLE);
+      setWelcomeBody(DEFAULT_TET_BODY);
+      setBumpVersion(false);
+      setWelcomeFeedback({
+        type: 'ok',
+        text: 'Đã xóa pop-up lời chào khỏi hệ thống.',
+      });
+    } catch (err) {
+      setWelcomeFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể xóa pop-up lời chào.',
+      });
+    } finally {
+      setDeletingWelcome(false);
     }
   };
 
@@ -497,24 +524,36 @@ export function AdminNotificationsView({
                 </div>
               ) : null}
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onPreviewWelcome(welcomeTitle, welcomeBody)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs sm:text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
-                >
-                  <Eye className="w-4 h-4" />
-                  Xem trước
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingWelcome}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs sm:text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] hover:bg-[var(--accent-hover)] disabled:opacity-60 transition-colors whitespace-nowrap"
-                >
-                  <Save className="w-4 h-4" />
-                  {savingWelcome ? 'Đang lưu...' : 'Lưu lời chào'}
-                </button>
-              </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onPreviewWelcome(welcomeTitle, welcomeBody)}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs sm:text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] rounded-[10px] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+                  >
+                    <Eye className="w-4 h-4" />
+                    Xem trước
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingWelcome || deletingWelcome}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs sm:text-sm font-semibold text-[var(--accent-fg)] bg-[var(--accent)] rounded-[10px] hover:bg-[var(--accent-hover)] disabled:opacity-60 transition-colors whitespace-nowrap"
+                  >
+                    <Save className="w-4 h-4" />
+                    {savingWelcome ? 'Đang lưu...' : 'Lưu lời chào'}
+                  </button>
+                </div>
+
+                {welcomeSetting ? (
+                  <button
+                    type="button"
+                    disabled={deletingWelcome || savingWelcome}
+                    onClick={() => setConfirmDeleteWelcomeOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-semibold text-[var(--danger)] bg-[var(--danger-soft)] border border-[var(--danger)]/35 rounded-[10px] hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {deletingWelcome ? 'Đang xóa pop-up...' : 'Xóa pop-up lời chào'}
+                  </button>
+                ) : null}
             </form>
           </section>
         </div>
@@ -618,6 +657,16 @@ export function AdminNotificationsView({
           setDeleteTarget(null);
           if (id) void onDeleteNotification(id);
         }}
+      />
+      <ConfirmModal
+        open={confirmDeleteWelcomeOpen}
+        title="Xóa pop-up lời chào?"
+        description="Hộp thoại lời chào sẽ bị xóa khỏi hệ thống và không còn hiện khi học sinh vào web nữa. Bạn có thể tạo lại bất cứ lúc nào."
+        confirmLabel="Xóa pop-up"
+        cancelLabel="Hủy"
+        variant="danger"
+        onCancel={() => setConfirmDeleteWelcomeOpen(false)}
+        onConfirm={() => void handleConfirmDeleteWelcome()}
       />
     </main>
   );
