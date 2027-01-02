@@ -21,6 +21,7 @@ const ADMIN_NAV: Array<{ view: AppView; label: string }> = [
   { view: 'library', label: 'Đề thi' },
   { view: 'create', label: 'Tạo đề' },
   { view: 'admin_results', label: 'Bảng điểm' },
+  { view: 'admin_stats', label: 'Thống kê' },
   { view: 'admin_feedback', label: 'Thư góp ý' },
   { view: 'admin_notifications', label: 'Thông báo' },
   { view: 'admin_devices', label: 'Ban / User' },

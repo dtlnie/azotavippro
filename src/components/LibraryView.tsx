@@ -21,6 +21,7 @@ import type {
   ExamAttempt,
   ExamDraft,
   ExamMode,
+  ExamStats,
   StudentIdentity,
   UserRole,
 } from '../types/exam';
@@ -46,6 +47,8 @@ interface LibraryViewProps {
   onEditExam: (exam: Exam) => void;
   onDeleteExam: (examId: string) => void;
   onTogglePublish: (examId: string, nextPublished: boolean) => void;
+  examStatsMap?: Record<string, ExamStats>;
+  onToggleViewCountVisibility?: (examId: string, nextVisible: boolean) => void;
   onOpenCreate: (tab: 'docx' | 'text') => void;
   onChangeStudentName: () => void;
 }
@@ -71,6 +74,8 @@ export function LibraryView({
   onEditExam,
   onDeleteExam,
   onTogglePublish,
+  examStatsMap,
+  onToggleViewCountVisibility,
   onOpenCreate,
   onChangeStudentName,
 }: LibraryViewProps) {
@@ -440,9 +445,57 @@ export function LibraryView({
                     </span>
                   </div>
 
-                  <p className="mt-2 text-xs text-[var(--text-secondary)] tabular-nums">
-                    {exam.questions.length} câu · {exam.settings.durationMinutes} phút
-                    {exam.settings.shuffleQuestions ? ' · Đảo câu' : ''}
+                  <p className="mt-2 text-xs text-[var(--text-secondary)] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span>
+                      {exam.questions.length} câu · {exam.settings.durationMinutes} phút
+                      {exam.settings.shuffleQuestions ? ' · Đảo câu' : ''}
+                    </span>
+                    {(() => {
+                      const stInfo = examStatsMap?.[exam.id];
+                      const views = stInfo ? stInfo.viewCount : 0;
+                      const showViews = stInfo ? stInfo.showViewCount : false;
+                      if (isAdmin) {
+                        const adminShow = stInfo ? stInfo.showViewCount : true;
+                        return (
+                          <>
+                            <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+                            {onToggleViewCountVisibility ? (
+                              <button
+                                type="button"
+                                onClick={() => onToggleViewCountVisibility(exam.id, !adminShow)}
+                                title={
+                                  adminShow
+                                    ? 'Học sinh đang thấy lượt truy cập — bấm để ẩn'
+                                    : 'Đang ẩn lượt truy cập với học sinh — bấm để công khai'
+                                }
+                                className={`inline-flex items-center gap-1 font-mono font-semibold hover:underline transition-colors ${
+                                  adminShow ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                                }`}
+                              >
+                                {adminShow ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                {views} lượt xem
+                              </button>
+                            ) : (
+                              <span className="font-mono font-medium text-[var(--text-muted)]">
+                                {views} lượt xem
+                              </span>
+                            )}
+                          </>
+                        );
+                      }
+                      if (showViews) {
+                        return (
+                          <>
+                            <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+                            <span className="inline-flex items-center gap-1 font-mono font-medium text-[var(--text-muted)]">
+                              <Eye className="w-3 h-3" />
+                              {views} lượt truy cập
+                            </span>
+                          </>
+                        );
+                      }
+                      return null;
+                    })()}
                   </p>
 
                   {typeParts.length > 0 ? (

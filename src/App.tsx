@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -14,6 +14,7 @@ import { AdminLoginView } from './components/AdminLoginView';
 import { AdminNotificationsView } from './components/AdminNotificationsView';
 import { AdminResultsView } from './components/AdminResultsView';
 import { AdminRolesView } from './components/AdminRolesView';
+import { AdminStatsView } from './components/AdminStatsView';
 import { BlockedAccessView } from './components/BlockedAccessView';
 import { CreatorView } from './components/CreatorView';
 import { ExamRunner } from './components/ExamRunner';
@@ -45,6 +46,8 @@ import type {
   ExamDraft,
   ExamMode,
   ExamQuestion,
+  ExamSession,
+  ExamStats,
   FeedbackCategory,
   FeedbackLetter,
   FeedbackStatus,
@@ -63,22 +66,28 @@ import {
   addCollaboratorRecord,
   checkUserBanRule,
   checkUserRoleAndPermissions,
+  createExamSessionRecord,
   createNotification,
   deleteAttemptFromFirestore,
   deleteBanRuleByAdmin,
   deleteDeviceByAdmin,
   deleteExamFromFirestore,
+  deleteExamSessionByAdmin,
   deleteFeedbackFromFirestore,
   deleteNotification,
   deleteWelcomeSetting,
   fetchAllAttemptsForAdmin,
   fetchAllExamsForAdmin,
+  fetchAllExamSessionsForAdmin,
+  fetchAllExamStatsForAdmin,
   fetchAllFeedbacksForAdmin,
   fetchExamsForCtv,
   fetchNotifications,
   fetchOwnDeviceRecord,
+  fetchPublicExamStats,
   fetchPublishedExams,
   fetchWelcomeSetting,
+  incrementExamViewCount,
   listAdmins,
   listBanRulesForAdmin,
   listCollaborators,
@@ -86,6 +95,7 @@ import {
   removeAdminRecord,
   removeCollaboratorRecord,
   saveWelcomeSetting,
+  setExamStatsVisibility,
   submitAttemptToFirestore,
   submitFeedbackLetter,
   syncOwnDeviceRecord,
@@ -93,6 +103,7 @@ import {
   updateCollaboratorRecord,
   updateDeviceByAdmin,
   updateExamQuestionsByCtv,
+  updateExamSessionProgress,
   updateFeedbackByAdmin,
   upsertExamToFirestore,
 } from './utils/firestoreService';
@@ -113,11 +124,24 @@ import {
   saveTheme,
 } from './utils/storage';
 
+function countAnsweredQuestions(answers: Record<string, QuestionAnswerValue>): number {
+  let count = 0;
+  for (const a of Object.values(answers)) {
+    if (!a) continue;
+    if (a.type === 'mcq' && a.value) count += 1;
+    else if (a.type === 'multi_mcq' && a.value.length > 0) count += 1;
+    else if (a.type === 'true_false' && Object.keys(a.value).length > 0) count += 1;
+    else if (a.type === 'short_answer' && a.value.trim().length > 0) count += 1;
+  }
+  return count;
+}
+
 function buildDraft(
   exam: Exam,
   mode: ExamMode,
   subsetQuestions?: ExamQuestion[],
-  retryOnlyWrong = false
+  retryOnlyWrong = false,
+  sessionId?: string
 ): ExamDraft {
   const baseQuestions =
     subsetQuestions && subsetQuestions.length > 0 ? subsetQuestions : exam.questions;
@@ -135,6 +159,7 @@ function buildDraft(
 
   return {
     examId: exam.id,
+    sessionId,
     mode,
     answers: {},
     flaggedIds: [],
@@ -196,6 +221,20 @@ export default function App() {
   const [adminDevicesLoading, setAdminDevicesLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
   const [collaborators, setCollaborators] = useState<CollaboratorRecord[]>([]);
+  const [examStatsMap, setExamStatsMap] = useState<Record<string, ExamStats>>({});
+  const [adminSessions, setAdminSessions] = useState<ExamSession[]>([]);
+  const [adminStatsLoading, setAdminStatsLoading] = useState(false);
+
+  // Debounced abandoned-session tracking refs
+  const sessionTimerRef = useRef<number | null>(null);
+  const lastSyncedSessionRef = useRef<{ sessionId: string; answeredCount: number } | null>(null);
+  const pendingSessionPayloadRef = useRef<{
+    sessionId: string;
+    studentName: string;
+    studentClass: string;
+    answeredCount: number;
+    totalQuestions: number;
+  } | null>(null);
 
   // Notifications inbox & first-visit welcome popup
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -408,6 +447,76 @@ export default function App() {
     }
   }, [isAdmin]);
 
+  const loadExamStatsForCurrentRole = useCallback(async () => {
+    try {
+      const map = isAdmin ? await fetchAllExamStatsForAdmin() : await fetchPublicExamStats();
+      setExamStatsMap(map);
+    } catch {
+      // Non-blocking stats fetch
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    void loadExamStatsForCurrentRole();
+  }, [authReady, loadExamStatsForCurrentRole]);
+
+  const loadAdminStatsBundle = useCallback(async () => {
+    if (!isAdmin) return;
+    setAdminStatsLoading(true);
+    try {
+      const [statsMap, sessions, attemptsList, devicesList] = await Promise.all([
+        fetchAllExamStatsForAdmin(),
+        fetchAllExamSessionsForAdmin(),
+        fetchAllAttemptsForAdmin(),
+        listDevicesForAdmin(),
+      ]);
+      setExamStatsMap(statsMap);
+      setAdminSessions(sessions);
+      setAdminAttempts(attemptsList);
+      setAdminDevices(devicesList);
+    } catch (err) {
+      setSyncError(getReadableFirestoreError(err));
+    } finally {
+      setAdminStatsLoading(false);
+    }
+  }, [isAdmin]);
+
+  const flushPendingSessionProgress = useCallback(() => {
+    if (sessionTimerRef.current !== null) {
+      window.clearTimeout(sessionTimerRef.current);
+      sessionTimerRef.current = null;
+    }
+    const pending = pendingSessionPayloadRef.current;
+    if (!pending) return;
+    pendingSessionPayloadRef.current = null;
+    lastSyncedSessionRef.current = {
+      sessionId: pending.sessionId,
+      answeredCount: pending.answeredCount,
+    };
+    void updateExamSessionProgress({
+      ...pending,
+      status: 'in_progress',
+    });
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSessionProgress();
+      }
+    };
+    const onPageHide = () => {
+      flushPendingSessionProgress();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [flushPendingSessionProgress]);
+
   // Verify this browser's device record (name lock, admin rename, ban status)
   useEffect(() => {
     if (!authReady || isStaff) return;
@@ -477,6 +586,7 @@ export default function App() {
       setAdminBans([]);
       setAdminUsers([]);
       setCollaborators([]);
+      setAdminSessions([]);
     }
   }, [isAdmin, loadAdminFeedbacks]);
 
@@ -516,6 +626,7 @@ export default function App() {
     if (!authReady) return;
     const strictAdminViews: AppView[] = [
       'admin_results',
+      'admin_stats',
       'admin_feedback',
       'admin_notifications',
       'admin_devices',
@@ -629,6 +740,10 @@ export default function App() {
         if (!isAdmin) return;
         void loadAdminAttempts();
       }
+      if (nextView === 'admin_stats') {
+        if (!isAdmin) return;
+        void loadAdminStatsBundle();
+      }
       if (nextView === 'admin_feedback') {
         if (!isAdmin) return;
         void loadAdminFeedbacks();
@@ -655,6 +770,7 @@ export default function App() {
       loadAdminAttempts,
       loadAdminDevicesAndBans,
       loadAdminFeedbacks,
+      loadAdminStatsBundle,
       loadAdminUsers,
       loadCollaborators,
       loadNotificationsAndWelcome,
@@ -672,15 +788,46 @@ export default function App() {
     [isAdmin]
   );
 
-  const handleStartExam = useCallback((exam: Exam, mode: ExamMode) => {
-    const draft = buildDraft(exam, mode);
-    setActiveDraft(draft);
-    saveDraft(draft);
-    setRunningExam(exam);
-    setRunningDraft(draft);
-    setView('exam');
-    window.scrollTo({ top: 0, behavior: 'instant' });
-  }, []);
+  const handleStartExam = useCallback(
+    (exam: Exam, mode: ExamMode) => {
+      const shouldTrack = !isStaff;
+      const sessionId = shouldTrack
+        ? `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+        : undefined;
+      const draft = buildDraft(exam, mode, undefined, false, sessionId);
+      setActiveDraft(draft);
+      saveDraft(draft);
+      setRunningExam(exam);
+      setRunningDraft(draft);
+      setView('exam');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+
+      if (shouldTrack && sessionId) {
+        lastSyncedSessionRef.current = { sessionId, answeredCount: 0 };
+        pendingSessionPayloadRef.current = null;
+        void incrementExamViewCount(exam.id);
+        setExamStatsMap((prev) => {
+          const cur = prev[exam.id];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [exam.id]: { ...cur, viewCount: cur.viewCount + 1, updatedAt: Date.now() },
+          };
+        });
+        void createExamSessionRecord({
+          sessionId,
+          deviceId,
+          studentName: student?.name || 'Học sinh',
+          studentClass: student?.className || '',
+          examId: exam.id,
+          examTitle: exam.title,
+          mode,
+          totalQuestions: exam.questions.length,
+        });
+      }
+    },
+    [deviceId, isStaff, student]
+  );
 
   const handleResumeDraft = useCallback(() => {
     if (!activeDraft) return;
@@ -697,14 +844,40 @@ export default function App() {
   }, [activeDraft, exams]);
 
   const handleDiscardDraft = useCallback(() => {
+    flushPendingSessionProgress();
     setActiveDraft(null);
     saveDraft(null);
-  }, []);
+  }, [flushPendingSessionProgress]);
 
-  const handleSaveDraft = useCallback((draft: ExamDraft) => {
-    setActiveDraft(draft);
-    saveDraft(draft);
-  }, []);
+  const handleSaveDraft = useCallback(
+    (draft: ExamDraft) => {
+      setActiveDraft(draft);
+      saveDraft(draft);
+
+      if (isStaff || !draft.sessionId || draft.retryOnlyWrong) return;
+      const answeredCount = countAnsweredQuestions(draft.answers);
+      const last = lastSyncedSessionRef.current;
+      if (last && last.sessionId === draft.sessionId && last.answeredCount === answeredCount) {
+        return;
+      }
+
+      pendingSessionPayloadRef.current = {
+        sessionId: draft.sessionId,
+        studentName: student?.name || 'Học sinh',
+        studentClass: student?.className || '',
+        answeredCount,
+        totalQuestions: Math.max(1, draft.questionOrder.length),
+      };
+
+      if (sessionTimerRef.current !== null) {
+        window.clearTimeout(sessionTimerRef.current);
+      }
+      sessionTimerRef.current = window.setTimeout(() => {
+        flushPendingSessionProgress();
+      }, 5000);
+    },
+    [flushPendingSessionProgress, isStaff, student]
+  );
 
   const handleSaveExam = useCallback(
     async (saved: Exam, startMode?: ExamMode) => {
@@ -885,6 +1058,24 @@ export default function App() {
       setView('result');
       window.scrollTo({ top: 0, behavior: 'instant' });
 
+      // Cancel any pending debounced progress write and mark session as submitted
+      if (sessionTimerRef.current !== null) {
+        window.clearTimeout(sessionTimerRef.current);
+        sessionTimerRef.current = null;
+      }
+      pendingSessionPayloadRef.current = null;
+      if (!isStaff && runningDraft.sessionId && !runningDraft.retryOnlyWrong) {
+        const answeredCount = countAnsweredQuestions(params.answers);
+        void updateExamSessionProgress({
+          sessionId: runningDraft.sessionId,
+          studentName: submitterName,
+          studentClass: submitterClass,
+          answeredCount,
+          totalQuestions: Math.max(1, params.orderedQuestions.length),
+          status: 'submitted',
+        });
+      }
+
       // Single lightweight Firestore write on exam submit (only non-retry real attempts)
       if (!runningDraft.retryOnlyWrong) {
         void submitAttemptToFirestore(attempt).catch((err) => {
@@ -892,7 +1083,7 @@ export default function App() {
         });
       }
     },
-    [authUser, isAdmin, isCtv, runningDraft, runningExam, student]
+    [authUser, isAdmin, isCtv, isStaff, runningDraft, runningExam, student]
   );
 
   const handleSendFeedback = useCallback(
@@ -1101,6 +1292,37 @@ export default function App() {
     [isAdmin]
   );
 
+  const handleToggleViewCountVisibility = useCallback(
+    async (examId: string, nextVisible: boolean) => {
+      if (!isAdmin) return;
+      try {
+        const currentViewCount = examStatsMap[examId]?.viewCount || 0;
+        const updated = await setExamStatsVisibility({
+          examId,
+          showViewCount: nextVisible,
+          currentViewCount,
+        });
+        setExamStatsMap((prev) => ({ ...prev, [examId]: updated }));
+      } catch (err) {
+        setSyncError(getReadableFirestoreError(err));
+      }
+    },
+    [examStatsMap, isAdmin]
+  );
+
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      if (!isAdmin) return;
+      try {
+        await deleteExamSessionByAdmin(sessionId);
+        setAdminSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      } catch (err) {
+        setSyncError(getReadableFirestoreError(err));
+      }
+    },
+    [isAdmin]
+  );
+
   const handleMarkNotifRead = useCallback((id: string) => {
     setReadNotifIds((prev) => {
       if (prev.includes(id)) return prev;
@@ -1247,6 +1469,7 @@ export default function App() {
         onSaveDraft={handleSaveDraft}
         onSubmitAttempt={handleSubmitAttempt}
         onExit={() => {
+          flushPendingSessionProgress();
           setView('library');
           window.scrollTo({ top: 0, behavior: 'instant' });
         }}
@@ -1358,7 +1581,10 @@ export default function App() {
             nameLocked={isNameLocked}
             loading={examsLoading}
             seeding={seedingSamples}
-            onRefresh={() => void loadExamsForCurrentRole(true)}
+            onRefresh={() => {
+              void loadExamsForCurrentRole(true);
+              void loadExamStatsForCurrentRole();
+            }}
             onSeedSamples={() => void handleSeedSamples()}
             onStartExam={handleStartExam}
             onResumeDraft={handleResumeDraft}
@@ -1366,6 +1592,8 @@ export default function App() {
             onEditExam={handleEditExam}
             onDeleteExam={(id) => void handleDeleteExam(id)}
             onTogglePublish={(id, next) => void handleTogglePublish(id, next)}
+            examStatsMap={examStatsMap}
+            onToggleViewCountVisibility={(id, next) => void handleToggleViewCountVisibility(id, next)}
             onOpenCreate={handleOpenCreate}
             onChangeStudentName={() => setEditingStudentName(true)}
           />
@@ -1421,6 +1649,24 @@ export default function App() {
             onDeleteAttempt={(id) => void handleDeleteRemoteAttempt(id)}
             onQuickBanStudent={handleAddBanRule}
             onOpenManageDevices={() => handleNavigate('admin_devices')}
+          />
+        ) : null}
+
+        {view === 'admin_stats' && isAdmin ? (
+          <AdminStatsView
+            exams={exams}
+            examStatsMap={examStatsMap}
+            sessions={adminSessions}
+            attempts={adminAttempts}
+            devices={adminDevices}
+            loading={adminStatsLoading}
+            onRefresh={() => void loadAdminStatsBundle()}
+            onToggleExamPublish={handleTogglePublish}
+            onToggleViewCountVisibility={handleToggleViewCountVisibility}
+            onDeleteSession={handleDeleteSession}
+            onQuickBanStudent={handleAddBanRule}
+            onOpenResults={() => handleNavigate('admin_results')}
+            onOpenDevices={() => handleNavigate('admin_devices')}
           />
         ) : null}
 

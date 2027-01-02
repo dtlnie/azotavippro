@@ -538,6 +538,105 @@
         "createdBy",
         "createdAt"
       ]
+    },
+    "ExamStats": {
+      "title": "ExamStats",
+      "description": "Lightweight per-exam view counter and public/hidden visibility flag separated from heavy exam documents.",
+      "type": "object",
+      "properties": {
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "viewCount": {
+          "type": "integer"
+        },
+        "showViewCount": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["examId", "viewCount", "showViewCount", "updatedAt"]
+    },
+    "ExamSession": {
+      "title": "ExamSession",
+      "description": "Tracks started exam sessions (in_progress or submitted) with student identity, answered count, and last update time.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "studentClass": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["exam", "practice"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_progress", "submitted"]
+        },
+        "answeredCount": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "deviceId",
+        "studentName",
+        "studentClass",
+        "examId",
+        "examTitle",
+        "mode",
+        "status",
+        "answeredCount",
+        "totalQuestions",
+        "startedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -576,6 +675,14 @@
     "/bans/{banId}": {
       "schema": { "$ref": "#/entities/UserBanRule" },
       "description": "Name/class ban rules keyed by deterministic hash ID. Students may only get an exact hash doc to check their own status; only admins may list, create, or delete."
+    },
+    "/examStats/{examId}": {
+      "schema": { "$ref": "#/entities/ExamStats" },
+      "description": "Per-exam visit counter and public/hidden visibility flag. Public reads only when showViewCount is true; anyone may atomically increment viewCount by 1; only admins control visibility."
+    },
+    "/examSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ExamSession" },
+      "description": "Started exam sessions tracking in_progress vs submitted status. Students may create and update their own active session; only admins may read, list, or delete."
     }
   }
 }

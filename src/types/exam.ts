@@ -70,6 +70,7 @@ export interface StudentIdentity {
 
 export interface ExamDraft {
   examId: string;
+  sessionId?: string;
   mode: ExamMode;
   answers: Record<string, QuestionAnswerValue>;
   flaggedIds: string[];
@@ -232,6 +233,30 @@ export interface UserBanRule {
   createdAt: number;
 }
 
+export interface ExamStats {
+  examId: string;
+  viewCount: number;
+  showViewCount: boolean;
+  updatedAt: number;
+}
+
+export type ExamSessionStatus = 'in_progress' | 'submitted';
+
+export interface ExamSession {
+  id: string;
+  deviceId: string;
+  studentName: string;
+  studentClass: string;
+  examId: string;
+  examTitle: string;
+  mode: ExamMode;
+  status: ExamSessionStatus;
+  answeredCount: number;
+  totalQuestions: number;
+  startedAt: number;
+  updatedAt: number;
+}
+
 export type AppView =
   | 'library'
   | 'create'
@@ -240,6 +265,7 @@ export type AppView =
   | 'history'
   | 'guide'
   | 'admin_results'
+  | 'admin_stats'
   | 'admin_feedback'
   | 'admin_notifications'
   | 'admin_devices'

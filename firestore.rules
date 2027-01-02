@@ -271,6 +271,39 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidExamStats(data, examId) {
+      return data.keys().hasAll(['examId', 'viewCount', 'showViewCount', 'updatedAt']) &&
+        data.keys().hasOnly(['examId', 'viewCount', 'showViewCount', 'updatedAt']) &&
+        data.examId is string && data.examId == examId && isValidId(data.examId) &&
+        data.viewCount is int && data.viewCount >= 0 && data.viewCount <= 100000000 &&
+        data.showViewCount is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExamSession(data, sessionId) {
+      return data.keys().hasAll([
+          'id', 'deviceId', 'studentName', 'studentClass', 'examId', 'examTitle',
+          'mode', 'status', 'answeredCount', 'totalQuestions', 'startedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'deviceId', 'studentName', 'studentClass', 'examId', 'examTitle',
+          'mode', 'status', 'answeredCount', 'totalQuestions', 'startedAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == sessionId && isValidId(data.id) &&
+        data.deviceId is string && isValidId(data.deviceId) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+        data.studentClass is string && data.studentClass.size() <= 40 &&
+        data.examId is string && isValidId(data.examId) &&
+        data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 200 &&
+        data.mode is string && data.mode in ['exam', 'practice'] &&
+        data.status is string && data.status in ['in_progress', 'submitted'] &&
+        data.answeredCount is int && data.answeredCount >= 0 && data.answeredCount <= 300 &&
+        data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 300 &&
+        data.answeredCount <= data.totalQuestions &&
+        data.startedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 1. Admins collection (only admins may inspect or mutate)
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isAdmin() || (isVerifiedUser() && request.auth.uid == adminUid));
@@ -476,6 +509,73 @@ service cloud.firestore {
         isAdmin();
       allow update: if false;
       allow delete: if isValidId(banId) && isAdmin();
+    }
+
+    // 10. Lightweight per-exam view counter and public/hidden visibility flag
+    match /examStats/{examId} {
+      allow get: if isValidId(examId) && (existing().showViewCount == true || isAdmin());
+      allow list: if resource.data.showViewCount == true || isAdmin();
+      allow create: if isValidId(examId) &&
+        isValidExamStats(incoming(), examId) &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/exams/$(examId)) &&
+        (
+          isAdmin() ||
+          (
+            get(/databases/$(database)/documents/exams/$(examId)).data.isPublished == true &&
+            incoming().viewCount == 1 &&
+            incoming().showViewCount == true
+          )
+        );
+      allow update: if isValidId(examId) &&
+        isValidExamStats(incoming(), examId) &&
+        incoming().examId == existing().examId &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'showViewCount', 'updatedAt'])
+          ) ||
+          (
+            incoming().viewCount == existing().viewCount + 1 &&
+            incoming().showViewCount == existing().showViewCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(examId) && isAdmin();
+    }
+
+    // 11. Exam sessions (tracks started, abandoned/in-progress, and submitted attempts)
+    match /examSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(sessionId) &&
+        isValidExamSession(incoming(), sessionId) &&
+        incoming().status == 'in_progress' &&
+        incoming().startedAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/exams/$(incoming().examId)) &&
+        (get(/databases/$(database)/documents/exams/$(incoming().examId)).data.isPublished == true || isAdmin());
+      allow update: if isValidId(sessionId) &&
+        isValidExamSession(incoming(), sessionId) &&
+        incoming().id == existing().id &&
+        incoming().deviceId == existing().deviceId &&
+        incoming().examId == existing().examId &&
+        incoming().examTitle == existing().examTitle &&
+        incoming().mode == existing().mode &&
+        incoming().totalQuestions == existing().totalQuestions &&
+        incoming().startedAt == existing().startedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status == 'in_progress' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentName', 'studentClass', 'answeredCount', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(sessionId) && isAdmin();
     }
   }
 }

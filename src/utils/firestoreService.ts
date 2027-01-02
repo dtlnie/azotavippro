@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
@@ -28,7 +29,10 @@ import type {
   DeviceRecord,
   Exam,
   ExamAttempt,
+  ExamMode,
   ExamQuestion,
+  ExamSession,
+  ExamStats,
   FeedbackCategory,
   FeedbackLetter,
   FeedbackStatus,
@@ -1291,6 +1295,237 @@ export async function deleteBanRuleByAdmin(banId: string): Promise<void> {
   const path = `bans/${banId}`;
   try {
     await deleteDoc(doc(db, 'bans', banId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ==========================================
+// Exam View Stats & Visibility Controls
+// ==========================================
+
+function mapExamStatsDoc(id: string, data: Record<string, unknown>): ExamStats {
+  return {
+    examId: String(data.examId || id),
+    viewCount: Math.max(0, Math.floor(Number(data.viewCount) || 0)),
+    showViewCount: data.showViewCount !== false,
+    updatedAt: toMillis(data.updatedAt),
+  };
+}
+
+/**
+ * Fetches publicly visible exam view counts (for students).
+ */
+export async function fetchPublicExamStats(): Promise<Record<string, ExamStats>> {
+  try {
+    const q = query(
+      collection(db, 'examStats'),
+      where('showViewCount', '==', true),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const map: Record<string, ExamStats> = {};
+    for (const d of snap.docs) {
+      const st = mapExamStatsDoc(d.id, d.data() as Record<string, unknown>);
+      map[st.examId] = st;
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Fetches all exam view counters regardless of visibility (Admin only).
+ */
+export async function fetchAllExamStatsForAdmin(): Promise<Record<string, ExamStats>> {
+  const path = 'examStats';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    const map: Record<string, ExamStats> = {};
+    for (const d of snap.docs) {
+      const st = mapExamStatsDoc(d.id, d.data() as Record<string, unknown>);
+      map[st.examId] = st;
+    }
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/**
+ * Increments viewCount by 1 when a student opens an exam to begin.
+ * Falls back to creating the stats doc (viewCount: 1, showViewCount: true) if missing.
+ */
+export async function incrementExamViewCount(examId: string): Promise<void> {
+  if (!ID_REGEX.test(examId)) return;
+  const ref = doc(db, 'examStats', examId);
+  try {
+    await updateDoc(ref, {
+      viewCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      try {
+        await setDoc(ref, {
+          examId,
+          viewCount: 1,
+          showViewCount: true,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Ignore silent race condition or hidden/unpublished exam
+      }
+    }
+  }
+}
+
+/**
+ * Admin toggle to show or hide an exam's visit count from students.
+ */
+export async function setExamStatsVisibility(params: {
+  examId: string;
+  showViewCount: boolean;
+  currentViewCount?: number;
+}): Promise<ExamStats> {
+  if (!ID_REGEX.test(params.examId)) {
+    throw new Error('Mã đề thi không hợp lệ.');
+  }
+  const path = `examStats/${params.examId}`;
+  const ref = doc(db, 'examStats', params.examId);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existing = mapExamStatsDoc(snap.id, snap.data() as Record<string, unknown>);
+      await updateDoc(ref, {
+        showViewCount: Boolean(params.showViewCount),
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ...existing,
+        showViewCount: Boolean(params.showViewCount),
+        updatedAt: Date.now(),
+      };
+    }
+    const nextCount = Math.max(0, Math.floor(params.currentViewCount || 0));
+    await setDoc(ref, {
+      examId: params.examId,
+      viewCount: nextCount,
+      showViewCount: Boolean(params.showViewCount),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      examId: params.examId,
+      viewCount: nextCount,
+      showViewCount: Boolean(params.showViewCount),
+      updatedAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ==========================================
+// Exam Sessions (In-progress / Abandoned / Submitted Tracking)
+// ==========================================
+
+function mapExamSessionDoc(id: string, data: Record<string, unknown>): ExamSession {
+  return {
+    id: String(data.id || id),
+    deviceId: String(data.deviceId || ''),
+    studentName: String(data.studentName || 'Học sinh'),
+    studentClass: String(data.studentClass || ''),
+    examId: String(data.examId || ''),
+    examTitle: String(data.examTitle || ''),
+    mode: data.mode === 'practice' ? 'practice' : 'exam',
+    status: data.status === 'submitted' ? 'submitted' : 'in_progress',
+    answeredCount: Math.max(0, Math.floor(Number(data.answeredCount) || 0)),
+    totalQuestions: Math.max(1, Math.floor(Number(data.totalQuestions) || 1)),
+    startedAt: toMillis(data.startedAt),
+    updatedAt: toMillis(data.updatedAt),
+  };
+}
+
+export async function createExamSessionRecord(params: {
+  sessionId: string;
+  deviceId: string;
+  studentName: string;
+  studentClass: string;
+  examId: string;
+  examTitle: string;
+  mode: ExamMode;
+  totalQuestions: number;
+}): Promise<void> {
+  if (
+    !ID_REGEX.test(params.sessionId) ||
+    !ID_REGEX.test(params.deviceId) ||
+    !ID_REGEX.test(params.examId)
+  ) {
+    return;
+  }
+  const safeTotal = Math.max(1, Math.min(300, Math.round(params.totalQuestions)));
+  try {
+    await setDoc(doc(db, 'examSessions', params.sessionId), {
+      id: params.sessionId,
+      deviceId: params.deviceId,
+      studentName: clampStr(params.studentName || 'Học sinh', 80),
+      studentClass: clampStr(params.studentClass || '', 40),
+      examId: params.examId,
+      examTitle: clampStr(params.examTitle || 'Đề thi', 200),
+      mode: params.mode === 'practice' ? 'practice' : 'exam',
+      status: 'in_progress',
+      answeredCount: 0,
+      totalQuestions: safeTotal,
+      startedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking analytics write
+  }
+}
+
+export async function updateExamSessionProgress(params: {
+  sessionId: string;
+  studentName: string;
+  studentClass: string;
+  answeredCount: number;
+  totalQuestions: number;
+  status: 'in_progress' | 'submitted';
+}): Promise<void> {
+  if (!ID_REGEX.test(params.sessionId)) return;
+  const safeTotal = Math.max(1, Math.min(300, Math.round(params.totalQuestions)));
+  const safeAnswered = Math.max(0, Math.min(safeTotal, Math.round(params.answeredCount)));
+  try {
+    await updateDoc(doc(db, 'examSessions', params.sessionId), {
+      studentName: clampStr(params.studentName || 'Học sinh', 80),
+      studentClass: clampStr(params.studentClass || '', 40),
+      answeredCount: safeAnswered,
+      status: params.status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking analytics write (fails silently if already submitted)
+  }
+}
+
+export async function fetchAllExamSessionsForAdmin(): Promise<ExamSession[]> {
+  const path = 'examSessions';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(250));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapExamSessionDoc(d.id, d.data() as Record<string, unknown>));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteExamSessionByAdmin(sessionId: string): Promise<void> {
+  const path = `examSessions/${sessionId}`;
+  try {
+    await deleteDoc(doc(db, 'examSessions', sessionId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
